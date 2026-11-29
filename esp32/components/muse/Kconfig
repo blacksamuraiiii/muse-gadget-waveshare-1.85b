@@ -483,6 +483,24 @@ menu "Muse"
             (about 220 KB), which still covers a push-to-talk turn. Board
             overlays with 2 MB of PSRAM turn it on.
 
+    config MUSE_SESSION_BUFFER_POOL
+        bool "Reserve the voice session's scratch buffers at boot"
+        depends on MUSE_HATCH
+        default n
+        help
+            The Noise session asks for six buffers on every connect: the
+            outbound WebSocket payload (64 KB) and five 64 KB scratch spans,
+            about 384 KB, each in a single 64 KB chunk. Once the UI's pages
+            have taken a few hundred KB of PSRAM the heap is cut up, and a
+            reconnect fails with "Out of memory" while over 500 KB is free,
+            because no single 64 KB span is left (2026-11-29, 1.5.5c, the
+            1.85B, 528 KB free). This reserves them once, before the UI is
+            built, and every connect and reconnect reuses them, so a reconnect
+            no longer depends on what the pages hold. About 384 KB are then
+            held for the life of the device. If the reservation fails the
+            connection falls back to per-session buffers, exactly as before.
+            Turn it on for boards with plenty of PSRAM (the 1.85B).
+
     # ---------------------------------------------------------------- clock
     # The PCF85063A on the 1.85B keeps UTC; what is shown is local time, and
     # the conversion is the C library's, driven by this POSIX TZ string.

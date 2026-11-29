@@ -170,6 +170,7 @@ struct conn_t {
     PsaCryptoBackend *crypto;
     ClientSession *session;
     uint8_t *ws, *rx, *tf, *sr, *svc, *env;   /* PSRAM scratch */
+    bool bufs_pooled;                         /* ws..env are the reserved pool, not this session's */
     int64_t next_id;
     int64_t sub_id;
     int64_t last_rx_us, last_ping_us, last_use_us;
@@ -185,6 +186,56 @@ static char s_host[MUSE_HOST_MAX + 1];
 static int64_t s_auto_next_us;
 static int64_t s_auto_backoff_us = AUTO_RETRY_MIN_US;
 static int s_busy_streak;   /* consecutive 502/503 answers from the VM's session route */
+
+/* The session's six scratch buffers, held for the device's lifetime when the
+ * board reserves them at boot (CONFIG_MUSE_SESSION_BUFFER_POOL). Asking for six
+ * 64 KB spans on every connect is what fails once the UI has taken a few
+ * hundred KB: the total free can be over 500 KB while no single 64 KB span is
+ * left, and the connect then reports "Out of memory" (2026-11-29, 1.5.5c on
+ * the 1.85B, free 528 KB). Reserved before the UI is built, a reconnect no
+ * longer depends on what the pages hold. About 384 KB are then held for good;
+ * if the reservation fails, connect falls back to per-session buffers. */
+static struct {
+    uint8_t *ws, *rx, *tf, *sr, *svc, *env;
+} s_pool;
+static bool s_pool_ready;
+
+bool muse_hatch_reserve_buffers(void)
+{
+#if CONFIG_MUSE_SESSION_BUFFER_POOL
+    if (s_pool_ready) {
+        return true;   /* one reservation; the buffers never change owner */
+    }
+    const size_t sizes[] = { ClientSession::kMaxOutboundWebSocketPayloadSize, SCRATCH, SCRATCH,
+                             SCRATCH, SCRATCH, SCRATCH };
+    uint8_t **slots[] = { &s_pool.ws, &s_pool.rx, &s_pool.tf, &s_pool.sr, &s_pool.svc, &s_pool.env };
+    size_t total = 0;
+    for (int i = 0; i < 6; i++) {
+        /* PSRAM only: on a board without it these would come out of internal
+         * RAM, where 384 KB is not this module's to take. */
+        *slots[i] = static_cast<uint8_t *>(heap_caps_malloc(sizes[i], MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!*slots[i]) {
+            for (int j = 0; j < 6; j++) {
+                heap_caps_free(*slots[j]);
+                *slots[j] = nullptr;
+            }
+            ESP_LOGW(TAG, "session buffers not reserved (psram %u free, largest %u): reconnects use "
+                          "per-session buffers",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+            return false;
+        }
+        total += sizes[i];
+    }
+    s_pool_ready = true;
+    ESP_LOGI(TAG, "session buffers reserved: %u B, psram %u free, largest %u", (unsigned)total,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    return true;
+#else
+    return false;
+#endif
+}
 
 /* ---- Streams on the connection ---- */
 
@@ -797,9 +848,11 @@ static void disconnect(const char *why)
         s_conn.crypto->~PsaCryptoBackend();
         heap_caps_free(s_conn.crypto);
     }
-    uint8_t *bufs[] = { s_conn.ws, s_conn.rx, s_conn.tf, s_conn.sr, s_conn.svc, s_conn.env };
-    for (uint8_t *b : bufs) {
-        heap_caps_free(b);
+    if (!s_conn.bufs_pooled) {
+        uint8_t *bufs[] = { s_conn.ws, s_conn.rx, s_conn.tf, s_conn.sr, s_conn.svc, s_conn.env };
+        for (uint8_t *b : bufs) {
+            heap_caps_free(b);
+        }
     }
     s_conn = conn_t{};
     for (auto &s : s_streams) {
@@ -899,12 +952,22 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
     c.crypto = mem ? new (mem) PsaCryptoBackend() : nullptr;
     mem = c.crypto ? psram_alloc(sizeof(ClientSession)) : nullptr;
     c.session = mem ? new (mem) ClientSession(*c.crypto) : nullptr;
-    c.ws = static_cast<uint8_t *>(psram_alloc(ClientSession::kMaxOutboundWebSocketPayloadSize));
-    c.rx = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.tf = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.sr = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.svc = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.env = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    if (s_pool_ready) {
+        c.ws = s_pool.ws;
+        c.rx = s_pool.rx;
+        c.tf = s_pool.tf;
+        c.sr = s_pool.sr;
+        c.svc = s_pool.svc;
+        c.env = s_pool.env;
+        c.bufs_pooled = true;   /* disconnect leaves them reserved */
+    } else {
+        c.ws = static_cast<uint8_t *>(psram_alloc(ClientSession::kMaxOutboundWebSocketPayloadSize));
+        c.rx = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+        c.tf = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+        c.sr = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+        c.svc = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+        c.env = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    }
     if (!c.session || !c.ws || !c.rx || !c.tf || !c.sr || !c.svc || !c.env) {
         strlcpy(err, "Out of memory", err_cap);
         return false;

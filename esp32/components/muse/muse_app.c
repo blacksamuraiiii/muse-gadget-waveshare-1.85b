@@ -136,6 +136,16 @@ void muse_app_run(const muse_board_t *board)
     muse_video_wifi_start();
     log_heap("video_wifi");
 #endif
+#if CONFIG_MUSE_SESSION_BUFFER_POOL
+    /* Before the UI takes its share of PSRAM: the voice session's six ~64 KB
+     * scratch buffers are reserved once here and reused by every reconnect, so
+     * a reconnect no longer has to find 64 KB spans in a heap the pages have
+     * already cut up (2026-11-29: "Out of memory" with 528 KB free). Failure
+     * is not fatal -- connect then allocates per session, as before. */
+    if (!muse_hatch_reserve_buffers()) {
+        ESP_LOGW(TAG, "voice session buffers not reserved; reconnects use per-session buffers");
+    }
+#endif
     ESP_ERROR_CHECK(muse_ui_start());
     ESP_LOGI(TAG, "UI built: free internal %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     log_heap("ui");

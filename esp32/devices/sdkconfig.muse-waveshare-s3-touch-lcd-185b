@@ -67,6 +67,14 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # exact figure needs the build map (no toolchain here).
 CONFIG_MUSE_STATIC_BUFFERS_IN_PSRAM=y
 
+# The voice session's six ~64 KB scratch buffers (outbound WebSocket payload +
+# five 64 KB spans, ~384 KB), reserved once before the UI is built and reused by
+# every reconnect. Allocated per connect, a reconnect after the pages had taken
+# a few hundred KB of PSRAM failed with "Out of memory" at 528 KB free, because
+# no single 64 KB span was left (2026-11-29, 1.5.5c). ~384 KB stay held for the
+# life of the device.
+CONFIG_MUSE_SESSION_BUFFER_POOL=y
+
 # That forces Wi-Fi's TX buffers static, in internal RAM: 8, not 16, at 1.6 KB
 # each, which voice over the tunnel doesn't fill.
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
