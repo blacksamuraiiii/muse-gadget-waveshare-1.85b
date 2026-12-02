@@ -30,6 +30,23 @@
 
 #include "lvgl.h"
 
+/* The roller geometry, shared with the Clock page's countdown roller. */
+#define MUSE_ALARM_UI_ROLLER_H 126   /* three visible rows */
+#define MUSE_ALARM_UI_ROLLER_W 110
+#define MUSE_ALARM_UI_ROLLER_W_SMALL 84
+
+/* One infinite-scroll roller wheel ("00\n01\n...\nNN"), the alarm
+ * time page's own wheel, shared with the Clock page's countdown
+ * roller. `count` is the number of options (24, 60 or 100); `value`
+ * is the selected one. Call in the LVGL task. */
+lv_obj_t *muse_alarm_ui_make_roller(lv_obj_t *page, int x, int value,
+                                    int count);
+
+/* The repeat rule in the user's words ("一次"/"每天"/"工作日"/
+ * "周末"/"自定义"), for the ring page's line and the Clock alarm
+ * page's Repeat row. */
+const char *muse_alarm_ui_days_cn(int days);
+
 /* Build the time picker page under `tile` (a settings sub-page, hidden
  * until shown). `back_cb` runs when the user leaves the page (back
  * button or right swipe), after the time has been saved; it only has to

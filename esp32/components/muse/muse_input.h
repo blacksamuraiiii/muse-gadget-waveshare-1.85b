@@ -22,6 +22,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "muse_countdown.h"
 
 /*
  * Buttons, as the board reports them. The talk button is push-to-talk. On touch
@@ -86,6 +87,31 @@ bool muse_input_alarm_ringing(void);
  * arrives as a clean short click right on that button). False when there is no
  * ring, or while the grace still runs; the page shows a hint in that case. */
 bool muse_input_alarm_stop(void);
+
+/*
+ * The countdown (Clock page) lives in the input task too, next to the
+ * alarm: it is the input task that owns the RTC chip, so the UI asks
+ * here instead of arming the chip itself. The state is RAM-only
+ * (user decision 2026-12-02): a reboot loses a running countdown.
+ * Start/Pause/Resume return false when there is nothing to do (a zero
+ * duration, no time yet, or the wrong state); Cancel and the setters
+ * never fail. The UI calls these from the LVGL thread while the poll
+ * and the slot sync run on the input task -- the same benign shape as
+ * the alarm's Stop button above: every call is one short state change,
+ * and a button press landing in the same instant as a fire only means
+ * the second call sees the new state and does nothing.
+ */
+void muse_input_countdown_set_duration(uint32_t minutes, uint32_t seconds);
+uint32_t muse_input_countdown_duration_s(void);
+bool muse_input_countdown_start(void);
+bool muse_input_countdown_pause(void);
+bool muse_input_countdown_resume(void);
+void muse_input_countdown_cancel(void);
+uint32_t muse_input_countdown_remaining(void);
+muse_countdown_state_t muse_input_countdown_state(void);
+/* True while the ring overlay is showing a countdown ring (as opposed
+ * to the daily alarm's). The ring page tells them apart by this. */
+bool muse_input_countdown_ringing(void);
 
 /* Bench only: keep the device awake so a battery sweep is not cut short by the
  * idle power-off. No effect on user-facing behaviour when unset. */
