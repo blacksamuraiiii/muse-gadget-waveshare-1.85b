@@ -116,13 +116,24 @@ static void roller_options(char *buf, size_t cap, int count)
 
 lv_obj_t *muse_alarm_ui_make_roller(lv_obj_t *page, int x, int value, int count)
 {
+    return muse_alarm_ui_make_roller_at(page, x, value, count, 0, -1);
+}
+
+lv_obj_t *muse_alarm_ui_make_roller_at(lv_obj_t *page, int x, int value,
+                                       int count, int h, int top)
+{
     /* 100 options of "NN\n" is the most any caller asks for (the
      * countdown's minute wheel); a 60-option buffer overflowed it. */
     char opts[100 * 3 + 1];
     roller_options(opts, sizeof(opts), count);
     lv_obj_t *r = lv_roller_create(page);
-    lv_obj_set_size(r, muse_board->width < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL : MUSE_ALARM_UI_ROLLER_W, MUSE_ALARM_UI_ROLLER_H);
-    lv_obj_align(r, LV_ALIGN_TOP_MID, x, muse_board->height / 2 - MUSE_ALARM_UI_ROLLER_H / 2);
+    const int rh = h > 0 ? h : MUSE_ALARM_UI_ROLLER_H;
+    lv_obj_set_size(r, muse_board->width < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL : MUSE_ALARM_UI_ROLLER_W, rh);
+    if (top >= 0) {
+        lv_obj_align(r, LV_ALIGN_TOP_MID, x, top);
+    } else {
+        lv_obj_align(r, LV_ALIGN_TOP_MID, x, muse_board->height / 2 - rh / 2);
+    }
     lv_roller_set_options(r, opts, LV_ROLLER_MODE_INFINITE);
     lv_roller_set_visible_row_count(r, 3);
     lv_roller_set_selected(r, (uint16_t)value, LV_ANIM_OFF);

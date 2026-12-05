@@ -42,6 +42,13 @@
 lv_obj_t *muse_alarm_ui_make_roller(lv_obj_t *page, int x, int value,
                                     int count);
 
+/* The same wheel, sized and placed by the caller: `h` 0 keeps the default
+ * height and the centred position, otherwise the wheel is `h` tall with its
+ * top at `top` px (the countdown compresses it to 108 px so its Start and
+ * Reset buttons fit on one row, 2026-12-05). */
+lv_obj_t *muse_alarm_ui_make_roller_at(lv_obj_t *page, int x, int value,
+                                       int count, int h, int top);
+
 /* The repeat rule in the user's words ("一次"/"每天"/"工作日"/
  * "周末"/"自定义"), for the ring page's line and the Clock alarm
  * page's Repeat row. */

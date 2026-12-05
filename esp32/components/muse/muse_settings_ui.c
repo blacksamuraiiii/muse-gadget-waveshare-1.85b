@@ -1744,6 +1744,8 @@ static void build_home(lv_obj_t *tile)
     /* Clock first: it is the row the user reaches for most (2026-11-19,
      * then the Alarm row; the Clock page took the alarm in 2026-12-02). */
     row(list, LV_SYMBOL_BELL, "Time", &s_home_clock, on_nav, (void *)&CLOCK);
+    /* The value reads "工作日闹钟7:30", wider than the 130 px default. */
+    lv_obj_set_style_max_width(s_home_clock, 168, 0);
     row(list, LV_SYMBOL_WIFI, "Wi-Fi", &s_home_wifi, on_nav, (void *)&WIFI);
     row(list, LV_SYMBOL_HOME, "Muse", &s_home_hatch, on_nav, (void *)&HATCH);
     row(list, LV_SYMBOL_AUDIO, "TTS", &s_home_speech, on_nav, (void *)&SPEECH);
@@ -1765,6 +1767,27 @@ static void build_home(lv_obj_t *tile)
         row(list, LV_SYMBOL_POWER, "Power off", NULL, on_nav, (void *)&POWER);
     }
     s_about = note(list, "");
+}
+
+/* The Clock row's value: the alarm in words (user decision 2026-12-05).
+ * One-at-a-time masks read "一次"/"工作日"/"周末"/"每日"; a mask the four
+ * buttons never made reads "自定义". */
+static const char *clock_row_alarm_text(void)
+{
+    static char buf[28];
+    if (!muse_settings_alarm_on()) {
+        snprintf(buf, sizeof(buf), "无闹钟");
+        return buf;
+    }
+    const int days = muse_settings_alarm_days();
+    const char *when = days == 0x7F   ? "每日"
+                       : days == 0x3E ? "工作日"
+                       : days == 0x41 ? "周末"
+                       : days == 0    ? "一次"
+                                      : "自定义";
+    snprintf(buf, sizeof(buf), "%s闹钟%d:%02d", when,
+             muse_settings_alarm_hour(), muse_settings_alarm_min());
+    return buf;
 }
 
 static void tick_home(void)
@@ -1799,10 +1822,10 @@ static void tick_home(void)
     }
     set_text(s_home_sleep, sleep_name(muse_settings_sleep_s()));
     {
-        /* The Clock row shows the time itself now (the alarm's HH:MM
-         * moved onto the Clock page). */
-        char now[16];
-        set_text(s_home_clock, muse_rtc_clock_str(now, sizeof(now)) ? now : "--");
+        /* The Clock row summarises the alarm (user decision 2026-12-05):
+         * "无闹钟" / "每日闹钟7:00" / "工作日闹钟7:30". The time itself
+         * lives on the Clock page's dial. */
+        set_text(s_home_clock, clock_row_alarm_text());
     }
 
     muse_power_t p = muse_state_power();
@@ -1844,6 +1867,10 @@ void muse_settings_ui_build(lv_obj_t *tile)
 
 void muse_settings_ui_tick(bool visible)
 {
+    /* BOOT is the Clock page's back key only while that page is the one on
+     * screen (see muse_input_ui_back_key); refreshed every tick, so a swipe
+     * to another tile turns it off at once. */
+    muse_input_ui_back_key(visible && s_current == s_clock);
     static bool was_visible;
     if (visible != was_visible) {
         was_visible = visible;

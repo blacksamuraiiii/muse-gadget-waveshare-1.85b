@@ -88,6 +88,14 @@ bool muse_input_alarm_ringing(void);
  * ring, or while the grace still runs; the page shows a hint in that case. */
 bool muse_input_alarm_stop(void);
 
+/* The Clock page's back key. While `on`, a BOOT press is consumed here and
+ * shows up in muse_input_ui_take_back() instead of starting the voice
+ * pipeline, so a page with no back arrow can still be left. Settings refreshes
+ * it every tick (true only while the Clock page is on screen), which also
+ * turns it off the moment the user swipes to another Settings page. */
+void muse_input_ui_back_key(bool on);
+bool muse_input_ui_take_back(void);
+
 /*
  * The countdown (Clock page) lives in the input task too, next to the
  * alarm: it is the input task that owns the RTC chip, so the UI asks

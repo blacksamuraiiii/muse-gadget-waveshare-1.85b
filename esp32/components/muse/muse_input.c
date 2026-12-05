@@ -260,6 +260,7 @@ static void set_asleep(bool asleep, const char *why)
                          MUSE_BTN_POWER_PRESS | MUSE_BTN_SPEAKER_PRESS)
 
 static bool s_alarm_ringing;
+static bool s_ring_grace;   /* this ring began with the screen dark: the panel may phantom */
 static int64_t s_alarm_ring_us;
 static int64_t s_alarm_sfx_us;
 static int64_t s_alarm_quiet_us;   /* talk edges ignored until this moment */
@@ -465,6 +466,11 @@ static void alarm_start_kind(const char *why, bool is_countdown)
     }
     s_alarm_ring_us = esp_timer_get_time();
     s_alarm_ringing = true;
+    /* The CST816S phantom only arrives when this ring is what wakes the
+     * panel. A ring that starts with the screen already on -- the user
+     * watching a countdown run down -- must stop on the first press
+     * (user feedback 2026-12-05: the 6 s grace made Stop look dead). */
+    s_ring_grace = muse_state_asleep();
     s_alarm_sfx_us = s_alarm_ring_us;
     s_ring_is_countdown = is_countdown;
     /* Baseline for the ring's key path: whatever is already pressed when the
@@ -563,6 +569,34 @@ bool muse_input_alarm_ringing(void)
     return s_alarm_ringing;
 }
 
+/* --- the Clock page's back key -------------------------------------- */
+/* The Clock page has no back arrow (2026-12-05): a long press on the page or
+ * a BOOT press leaves it. BOOT is the talk button on this class of board, so
+ * the press has to be taken out of the input task before the voice pipeline
+ * sees it -- see the interception in input_task(). */
+
+static volatile bool s_ui_back_key;
+static volatile bool s_ui_back_pending;
+static bool s_back_swallow;   /* a BOOT press is being eaten; its release goes too */
+
+void muse_input_ui_back_key(bool on)
+{
+    s_ui_back_key = on;
+    if (!on) {
+        s_ui_back_pending = false;
+        s_back_swallow = false;
+    }
+}
+
+bool muse_input_ui_take_back(void)
+{
+    if (!s_ui_back_pending) {
+        return false;
+    }
+    s_ui_back_pending = false;
+    return true;
+}
+
 /* The ring page's Stop button. It waits out the same 6 s panel-settling grace
  * as BOOT and the glass (user decision 2026-11-19, after measurement): the
  * phantom touch the CST816S reports while the panel comes back can arrive as
@@ -583,7 +617,8 @@ bool muse_input_alarm_stop(void)
     if (!s_alarm_ringing) {
         return false;
     }
-    if (esp_timer_get_time() - s_alarm_ring_us < ALARM_TOUCH_GRACE_US) {
+    if (s_ring_grace &&
+        esp_timer_get_time() - s_alarm_ring_us < ALARM_TOUCH_GRACE_US) {
         return false;   /* the panel is still settling: see the note above */
     }
     alarm_stop("button");
@@ -1180,7 +1215,8 @@ static void input_task(void *arg)
              * only counts once the panel has settled; the bezel button counts
              * at once. Press edges only: the release of a press taken before
              * the ring started used to end it. §3.5: any key stops the ring. */
-            const bool grace = now_us - s_alarm_ring_us < ALARM_TOUCH_GRACE_US;
+            const bool grace = s_ring_grace &&
+                               now_us - s_alarm_ring_us < ALARM_TOUCH_GRACE_US;
             const bool talk = (ev & MUSE_BTN_TALK_PRESS) || (touch & MUSE_BTN_TALK_PRESS);
             /* The live hardware read is the same talk button whose pulse the
              * panel's wake-up produces, so it waits out the grace window as
@@ -1221,6 +1257,20 @@ static void input_task(void *arg)
             touch = 0;
         }
         ev |= touch;
+        /* The Clock page's back key (see muse_input_ui_back_key): BOOT is this
+         * board's talk button, so the press is eaten here -- with its release,
+         * or talk_button() would close a session that never opened. */
+        if (s_ui_back_key && !s_alarm_ringing) {
+            if (ev & MUSE_BTN_TALK_PRESS) {
+                s_ui_back_pending = true;
+                s_back_swallow = true;
+                ev &= ~MUSE_BTN_TALK_PRESS;
+            }
+            if (s_back_swallow && (ev & MUSE_BTN_TALK_RELEASE)) {
+                ev &= ~MUSE_BTN_TALK_RELEASE;
+                s_back_swallow = false;
+            }
+        }
 #if CONFIG_MUSE_VIDEO
         /* Any press leaves the video view (its release then does nothing). */
         const unsigned presses = MUSE_BTN_TALK_PRESS | MUSE_BTN_AUX_PRESS | MUSE_BTN_POWER_PRESS |

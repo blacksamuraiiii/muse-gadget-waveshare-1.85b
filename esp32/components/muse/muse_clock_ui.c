@@ -45,6 +45,7 @@
 #include "esp_timer.h"
 #include "muse_alarm_ui.h"
 #include "muse_board.h"
+#include "muse_clock_art.h"
 #include "muse_font.h"
 #include "muse_input.h"
 #include "muse_rtc.h"
@@ -75,17 +76,39 @@ static int clock_cy(void)
 {
     return clock_h() / 2;
 }
+/* One row width for every second-level page (2026-12-05 redesign):
+ * 320 px wide, 56 px tall, 12 px apart, the first row at y = 78. The
+ * home page uses the 2x2 grid below instead. */
 static int clock_row_w(void)
 {
-    return clock_w() - 30 < 330 ? clock_w() - 30 : 330;
+    return 320;
 }
 static int clock_row_x(void)
 {
-    return (clock_w() - clock_row_w()) / 2;
+    return 20;
 }
 static int clock_row_y(int i)
 {
-    return clock_cy() - 100 + i * 50;
+    return 78 + i * 68;
+}
+
+/* The home page's 2x2 grid (mockup v2, user decision 2026-12-05):
+ * four 150x124 cards at (20,66)/(190,66)/(20,200)/(190,200), a 46 px
+ * Material Symbols icon and an 18 px... label inside. */
+#define CLOCK_GRID_W 150
+#define CLOCK_GRID_H 124
+#define CLOCK_GRID_ICON 46
+static int clock_grid_x(int i)
+{
+    return (i % 2) ? 190 : 20;
+}
+static int clock_grid_y(int i)
+{
+    return (i / 2) ? 200 : 66;
+}
+static int clock_title_y(void)
+{
+    return 8;
 }
 
 static void set_text_if_changed(lv_obj_t *label, const char *text)
@@ -103,7 +126,7 @@ static void set_text_if_changed(lv_obj_t *label, const char *text)
 static lv_obj_t *clock_row(lv_obj_t *page, int y, const char *text,
                            lv_event_cb_t cb)
 {
-    lv_obj_t *row = muse_card(page, clock_row_w(), 48, 12);
+    lv_obj_t *row = muse_card(page, clock_row_w(), 56, 16);
     lv_obj_set_pos(row, clock_row_x(), y);
     lv_obj_t *label = lv_label_create(row);
     lv_obj_set_style_text_font(label, muse_font_cjk(), 0);
@@ -114,6 +137,32 @@ static lv_obj_t *clock_row(lv_obj_t *page, int y, const char *text,
         lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, NULL);
     }
     return row;
+}
+
+/* A home-grid card: CARD background, one recoloured Material icon above,
+ * the name below. 150x124, radius 22 (mockup v2). */
+static lv_obj_t *clock_grid_card(lv_obj_t *page, int i, const char *text,
+                                 lv_event_cb_t cb)
+{
+    lv_obj_t *card = muse_card(page, CLOCK_GRID_W, CLOCK_GRID_H, 22);
+    lv_obj_set_pos(card, clock_grid_x(i), clock_grid_y(i));
+    lv_obj_t *icon = lv_image_create(card);
+    lv_image_set_src(icon, MUSE_CLOCK_ART[i]);
+    /* The masters are 96 px A8 masks; draw them at 46 px. */
+    lv_image_set_scale(icon, (uint32_t)(CLOCK_GRID_ICON * 256 / 96));
+    lv_obj_set_style_image_recolor(icon,
+                                   lv_color_hex(MUSE_CLOCK_ART_COLOR[i]), 0);
+    lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 20);
+    lv_obj_remove_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *label = lv_label_create(card);
+    lv_obj_set_style_text_font(label, muse_font_cjk(), 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(MUSE_THEME_TEXT), 0);
+    lv_label_set_text(label, text);
+    lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -16);
+    lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(card, cb, LV_EVENT_CLICKED, NULL);
+    return card;
 }
 
 /* A button with its own background colour. A CARD button keeps the
@@ -246,6 +295,27 @@ static void add_back_gesture(lv_obj_t *page, lv_event_cb_t back_cb)
                         (void *)back_cb);
 }
 
+/* A long press anywhere on a page = back (the pages carry no arrow). */
+static void on_page_long_press(lv_event_t *e)
+{
+    lv_event_cb_t cb = (lv_event_cb_t)lv_event_get_user_data(e);
+    if (cb != NULL) {
+        cb(e);
+    }
+}
+
+/* Let a press on any child reach the page: without the bubble flag a long
+ * press that starts on a card or a button is consumed there and the page
+ * never sees it. Called once per page, after its contents are built. */
+static void page_bubble(lv_obj_t *page)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_count(page); i++) {
+        lv_obj_t *c = lv_obj_get_child(page, i);
+        lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
+        page_bubble(c);
+    }
+}
+
 static lv_obj_t *clock_page(lv_obj_t *parent, const char *title,
                             lv_event_cb_t back_cb)
 {
@@ -253,9 +323,31 @@ static lv_obj_t *clock_page(lv_obj_t *parent, const char *title,
     lv_obj_remove_style_all(page);
     lv_obj_set_size(page, clock_w(), clock_h());
     lv_obj_set_scrollbar_mode(page, LV_SCROLLBAR_MODE_OFF);
-    muse_back_button(page, back_cb);
-    muse_page_title(page, title, 44);
+    /* No back arrow (user decision 2026-12-05): every second-level page
+     * is left by a long press anywhere on it, by the BOOT key, or by a
+     * right swipe (kept from before). The title is the project's own
+     * subpage title so the Clock pages match every other page. */
+    lv_obj_remove_flag(page, LV_OBJ_FLAG_SCROLLABLE);
+    muse_page_title(page, title, clock_title_y());
     add_back_gesture(page, back_cb);
+    lv_obj_add_event_cb(page, on_page_long_press, LV_EVENT_LONG_PRESSED,
+                        (void *)back_cb);
+    return page;
+}
+
+/* A second-level page with no title and no controls of its own: the dial
+ * and the countdown run page are full-bleed. Same back rules (long press,
+ * BOOT, right swipe). */
+static lv_obj_t *clock_page_bare(lv_obj_t *parent, lv_event_cb_t back_cb)
+{
+    lv_obj_t *page = lv_obj_create(parent);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, clock_w(), clock_h());
+    lv_obj_set_scrollbar_mode(page, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_remove_flag(page, LV_OBJ_FLAG_SCROLLABLE);
+    add_back_gesture(page, back_cb);
+    lv_obj_add_event_cb(page, on_page_long_press, LV_EVENT_LONG_PRESSED,
+                        (void *)back_cb);
     return page;
 }
 
@@ -270,6 +362,7 @@ static void open_cd_run(void);
 static void open_stopwatch(void);
 static void on_picker_back(lv_event_t *e);
 static void on_cd_start(lv_event_t *e);
+static void on_cd_reset(lv_event_t *e);
 
 static void on_home_dial(lv_event_t *e)
 {
@@ -299,17 +392,18 @@ static void on_home_stopwatch(lv_event_t *e)
     open_stopwatch();
 }
 
+static void clock_home_back(void)
+{
+    back_to_home();
+    if (s_home_back_cb != NULL) {
+        s_home_back_cb(NULL);
+    }
+}
+
 static void on_home_back(lv_event_t *e)
 {
     (void)e;
-    /* Settings keeps the Clock page alive -- it only shows its own home
-     * on the way out (on_clock_back) -- so nothing here is deleted and
-     * every pointer stays valid. Just drop any open second-level page
-     * and put the rows back before leaving. */
-    back_to_home();
-    if (s_home_back_cb != NULL) {
-        s_home_back_cb(e);
-    }
+    clock_home_back();
 }
 
 lv_obj_t *muse_clock_ui_build(lv_obj_t *tile, lv_event_cb_t home_back_cb)
@@ -336,13 +430,16 @@ lv_obj_t *muse_clock_ui_build(lv_obj_t *tile, lv_event_cb_t home_back_cb)
     lv_obj_remove_style_all(s_home_rows);
     lv_obj_set_size(s_home_rows, clock_w(), clock_h());
     lv_obj_set_scrollbar_mode(s_home_rows, LV_SCROLLBAR_MODE_OFF);
-    muse_back_button(s_home_rows, on_home_back);
-    muse_page_title(s_home_rows, "时钟", 44);
+    lv_obj_remove_flag(s_home_rows, LV_OBJ_FLAG_SCROLLABLE);
+    muse_page_title(s_home_rows, "时钟", clock_title_y());
     add_back_gesture(s_home_rows, on_home_back);
-    clock_row(s_home_rows, clock_row_y(0), "时钟", on_home_dial);
-    clock_row(s_home_rows, clock_row_y(1), "闹钟", on_home_alarm);
-    clock_row(s_home_rows, clock_row_y(2), "倒计时", on_home_countdown);
-    clock_row(s_home_rows, clock_row_y(3), "秒表", on_home_stopwatch);
+    lv_obj_add_event_cb(s_home_rows, on_page_long_press,
+                        LV_EVENT_LONG_PRESSED, (void *)on_home_back);
+    clock_grid_card(s_home_rows, 0, "时钟", on_home_dial);
+    clock_grid_card(s_home_rows, 1, "闹钟", on_home_alarm);
+    clock_grid_card(s_home_rows, 2, "倒计时", on_home_countdown);
+    clock_grid_card(s_home_rows, 3, "秒表", on_home_stopwatch);
+    page_bubble(s_home_rows);
     s_current = s_clock;
     return s_clock;
 }
@@ -359,12 +456,14 @@ static int dial_cx(void)
 }
 static int dial_cy(void)
 {
-    return clock_cy() + 5;
+    return clock_cy();
 }
 static int dial_r(void)
 {
+    /* Full bleed (user decision 2026-12-05): the face fills the panel with
+     * a 12 px margin -- no title, no back arrow, no date line. */
     const int m = clock_w() < clock_h() ? clock_w() : clock_h();
-    return m / 2 - 75;
+    return m / 2 - 12;
 }
 
 static lv_obj_t *s_dial_hands[3]; /* hour, minute, second */
@@ -392,8 +491,8 @@ static void dial_refresh(void)
     }
     time_t now;
     if (!muse_rtc_now(&now)) {
-        /* No time yet: the hands stay hidden and the date line says
-         * so, instead of a dial stuck at 12:00. */
+        /* No time yet: the hands stay hidden and the centre says so,
+         * instead of a dial stuck at 12:00. */
         for (int i = 0; i < 3; i++) {
             lv_obj_add_flag(s_dial_hands[i], LV_OBJ_FLAG_HIDDEN);
         }
@@ -410,6 +509,7 @@ static void dial_refresh(void)
     }
     s_dial_last_sec = lt.tm_sec;
     s_dial_last_yday = lt.tm_yday;
+    set_text_if_changed(s_dial_date, "");
     for (int i = 0; i < 3; i++) {
         lv_obj_remove_flag(s_dial_hands[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -421,12 +521,6 @@ static void dial_refresh(void)
                   (int)(r * 0.52));
     dial_set_hand(1, (lt.tm_min + lt.tm_sec / 60.0) * 6.0, (int)(r * 0.78));
     dial_set_hand(2, lt.tm_sec * 6.0, (int)(r * 0.88));
-    static const char *const WD[7] = {"日", "一", "二", "三",
-                                      "四", "五", "六"};
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%d月%d日 星期%s", lt.tm_mon + 1, lt.tm_mday,
-             WD[lt.tm_wday]);
-    set_text_if_changed(s_dial_date, buf);
 }
 
 static void on_dial_back(lv_event_t *e)
@@ -439,7 +533,7 @@ static void open_dial(void)
 {
     if (s_dial == NULL) {
         const int r = dial_r();
-        s_dial = clock_page(s_clock, "时钟", on_dial_back);
+        s_dial = clock_page_bare(s_clock, on_dial_back);
         /* The face: a round CARD disc. */
         lv_obj_t *face = lv_obj_create(s_dial);
         lv_obj_remove_style_all(face);
@@ -505,13 +599,16 @@ static void open_dial(void)
         s_dial_date = lv_label_create(s_dial);
         lv_obj_set_style_text_font(s_dial_date, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(s_dial_date,
-                                    lv_color_hex(MUSE_THEME_TEXT), 0);
+                                    lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(s_dial_date, "");
-        lv_obj_align(s_dial_date, LV_ALIGN_TOP_MID, 0, dial_cy() + r + 18);
+        /* No date line any more (full-bleed face, 2026-12-05): this label
+         * only ever says "时间未同步", centred under the pin. */
+        lv_obj_align(s_dial_date, LV_ALIGN_CENTER, 0, 44);
         lv_obj_remove_flag(s_dial_date, LV_OBJ_FLAG_CLICKABLE);
         s_dial_last_sec = -1;
         s_dial_last_yday = -1;
     }
+    page_bubble(s_dial);
     show_clock(s_dial);
     dial_refresh();
 }
@@ -684,6 +781,7 @@ static void open_alarm(void)
         lv_label_set_text(hint2, "熄屏后到时唤醒响铃");
         lv_obj_align(hint2, LV_ALIGN_TOP_MID, 0, clock_cy() + 130);
     }
+    page_bubble(s_alarm);
     show_clock(s_alarm);
     alarm_refresh();
 }
@@ -715,43 +813,68 @@ static void open_cd_set(void)
     if (s_cd_set == NULL) {
         const uint32_t dur = muse_input_countdown_duration_s();
         s_cd_set = clock_page(s_clock, "倒计时", on_cd_set_back);
-        /* Two rollers, the alarm time page's own helper: minutes
-         * 00-99 on the left, seconds 00-59 on the right. */
+        /* Two rollers, the alarm time page's own helper: minutes 00-99 on
+         * the left, seconds 00-59 on the right. Compressed to 108 px
+         * (user decision 2026-12-05) so Start and Reset share one row
+         * underneath, the same shape as the stopwatch's two buttons. */
         const int roller_w = clock_w() < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL
                                              : MUSE_ALARM_UI_ROLLER_W;
         const int dx = roller_w / 2 + 17;
-        s_cd_min_roller = muse_alarm_ui_make_roller(s_cd_set, -dx, dur / 60,
-                                                    100);
-        s_cd_sec_roller = muse_alarm_ui_make_roller(s_cd_set, dx, dur % 60,
-                                                    60);
+        const int wheel_h = 108;
+        const int wheel_top = 52;
+        s_cd_min_roller = muse_alarm_ui_make_roller_at(s_cd_set, -dx, dur / 60,
+                                                       100, wheel_h, wheel_top);
+        s_cd_sec_roller = muse_alarm_ui_make_roller_at(s_cd_set, dx, dur % 60,
+                                                       60, wheel_h, wheel_top);
         lv_obj_t *colon = lv_label_create(s_cd_set);
         lv_obj_set_style_text_font(colon, &lv_font_montserrat_28, 0);
         lv_obj_set_style_text_color(colon, lv_color_hex(MUSE_THEME_TEXT), 0);
         lv_label_set_text(colon, ":");
-        lv_obj_align(colon, LV_ALIGN_CENTER, 0, clock_cy() - 14);
+        lv_obj_align(colon, LV_ALIGN_TOP_MID, 0, wheel_top + wheel_h / 2 - 18);
         lv_obj_t *min_label = lv_label_create(s_cd_set);
         lv_obj_set_style_text_font(min_label, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(min_label,
                                     lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(min_label, "分");
-        lv_obj_align(min_label, LV_ALIGN_CENTER, -dx,
-                     clock_cy() + MUSE_ALARM_UI_ROLLER_H / 2 + 8);
+        lv_obj_align(min_label, LV_ALIGN_TOP_MID, -dx, wheel_top + wheel_h + 2);
         lv_obj_t *sec_label = lv_label_create(s_cd_set);
         lv_obj_set_style_text_font(sec_label, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(sec_label,
                                     lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(sec_label, "秒");
-        lv_obj_align(sec_label, LV_ALIGN_CENTER, dx,
-                     clock_cy() + MUSE_ALARM_UI_ROLLER_H / 2 + 8);
-        clock_button(s_cd_set, clock_cx() - 104, clock_cy() + 72, 208, 52,
+        lv_obj_align(sec_label, LV_ALIGN_TOP_MID, dx, wheel_top + wheel_h + 2);
+        /* Start and Reset, one row (2026-12-05). Reset puts the wheels back
+         * on the 5:00 default without starting anything. */
+        clock_button(s_cd_set, clock_cx() - 145, 196, 140, 54,
                      MUSE_THEME_OK, "开始", 0x000000, on_cd_start, NULL);
+        clock_button(s_cd_set, clock_cx() + 5, 196, 140, 54,
+                     MUSE_THEME_CARD, "重置", MUSE_THEME_TEXT, on_cd_reset,
+                     NULL);
         lv_obj_t *hint = lv_label_create(s_cd_set);
         lv_obj_set_style_text_font(hint, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(hint, lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(hint, "滑动选时长，点开始计时");
-        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, clock_cy() + 134);
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 268);
     }
+    page_bubble(s_cd_set);
     show_clock(s_cd_set);
+}
+
+/* Reset = the mockup's first-open value (05:00), saved as the duration so
+ * Start right after Reset runs five minutes. */
+static void on_cd_reset(lv_event_t *e)
+{
+    (void)e;
+    const uint32_t def = MUSE_COUNTDOWN_DEFAULT_S;
+    muse_input_countdown_set_duration(def / 60, def % 60);
+    if (s_cd_min_roller != NULL) {
+        lv_roller_set_selected(s_cd_min_roller, (uint16_t)(def / 60),
+                               LV_ANIM_OFF);
+    }
+    if (s_cd_sec_roller != NULL) {
+        lv_roller_set_selected(s_cd_sec_roller, (uint16_t)(def % 60),
+                               LV_ANIM_OFF);
+    }
 }
 
 static void on_cd_start(lv_event_t *e)
@@ -814,13 +937,10 @@ static void on_cd_cancel(lv_event_t *e)
 static void open_cd_run(void)
 {
     if (s_cd_run == NULL) {
-        s_cd_run = lv_obj_create(s_clock);
-        lv_obj_remove_style_all(s_cd_run);
-        lv_obj_set_size(s_cd_run, clock_w(), clock_h());
-        lv_obj_set_scrollbar_mode(s_cd_run, LV_SCROLLBAR_MODE_OFF);
-        /* No back arrow and no swipe on the run page: Pause and
-         * Cancel are the only ways out, and the mockup has neither
-         * control. Leaving while it runs is a Cancel. */
+        s_cd_run = clock_page_bare(s_clock, on_cd_cancel);
+        /* No back arrow and no title: the run page is full-bleed, and
+         * Pause / Cancel are its only controls (a long press or BOOT
+         * leaves it too -- the countdown keeps running). */
         s_cd_run_time = lv_label_create(s_cd_run);
         lv_obj_set_style_text_font(s_cd_run_time, &muse_font_clock_48, 0);
         lv_obj_set_style_text_color(s_cd_run_time,
@@ -838,6 +958,7 @@ static void open_cd_run(void)
         clock_button(s_cd_run, clock_cx() + 5, clock_cy() + 30, 140, 56,
                      MUSE_THEME_DANGER, "取消", 0x000000, on_cd_cancel, NULL);
     }
+    page_bubble(s_cd_run);
     show_clock(s_cd_run);
     cd_run_refresh_time();
     cd_run_refresh_pause();
@@ -986,6 +1107,7 @@ static void open_stopwatch(void)
                                       MUSE_THEME_TEXT, on_sw_pause,
                                       &s_sw_pause_lbl);
     }
+    page_bubble(s_stopwatch);
     show_clock(s_stopwatch);
     sw_refresh_buttons();
     sw_refresh_time();
@@ -998,6 +1120,17 @@ static void open_stopwatch(void)
 void muse_clock_ui_tick(void)
 {
     if (s_current == NULL || s_clock == NULL) {
+        return;
+    }
+    /* BOOT is this page group's back key (Settings arms it every tick):
+     * a second-level page goes back to the grid, the grid goes back to
+     * Settings. */
+    if (muse_input_ui_take_back()) {
+        if (s_current == s_clock) {
+            clock_home_back();
+        } else {
+            back_to_home();
+        }
         return;
     }
     if (s_current == s_dial) {
