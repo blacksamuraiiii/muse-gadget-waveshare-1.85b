@@ -834,7 +834,8 @@ static void open_cd_run(void)
 /* The stopwatch page.                                                */
 /* ------------------------------------------------------------------ */
 
-static muse_stopwatch_t s_stopwatch;
+/* The stopwatch's own state (the page pointer s_stopwatch lives above). */
+static muse_stopwatch_t s_sw;
 static lv_obj_t *s_sw_big;
 static lv_obj_t *s_sw_tenth;
 static lv_obj_t *s_sw_start_btn;
@@ -848,7 +849,7 @@ static void sw_refresh_buttons(void)
     if (s_stopwatch == NULL) {
         return;
     }
-    const muse_stopwatch_state_t st = muse_stopwatch_state(&s_stopwatch);
+    const muse_stopwatch_state_t st = muse_stopwatch_state(&s_sw);
     if (st == MUSE_STOPWATCH_RUNNING) {
         clock_button_look(s_sw_start_btn, MUSE_THEME_CARD);
         set_text_if_changed(s_sw_start_lbl, "开始");
@@ -884,12 +885,12 @@ static void sw_refresh_time(void)
     }
     char buf[16];
     muse_stopwatch_format(
-        muse_stopwatch_elapsed_us(&s_stopwatch, esp_timer_get_time()), buf,
+        muse_stopwatch_elapsed_us(&s_sw, esp_timer_get_time()), buf,
         sizeof(buf));
     /* "MM:SS.t" -- the clock font draws the minutes and seconds, the
      * tenth rides in the smaller font beside it. */
     char *dot = strchr(buf, '.');
-    char main_part[12];
+    char main_part[16];
     if (dot != NULL) {
         const size_t n = (size_t)(dot - buf);
         if (n >= sizeof(main_part)) {
@@ -909,7 +910,7 @@ static void sw_refresh_time(void)
 static void on_sw_start(lv_event_t *e)
 {
     (void)e;
-    muse_stopwatch_start(&s_stopwatch, esp_timer_get_time());
+    muse_stopwatch_start(&s_sw, esp_timer_get_time());
     sw_refresh_buttons();
     sw_refresh_time();
 }
@@ -917,7 +918,7 @@ static void on_sw_start(lv_event_t *e)
 static void on_sw_pause(lv_event_t *e)
 {
     (void)e;
-    muse_stopwatch_pause(&s_stopwatch, esp_timer_get_time());
+    muse_stopwatch_pause(&s_sw, esp_timer_get_time());
     sw_refresh_buttons();
     sw_refresh_time();
 }
@@ -932,7 +933,7 @@ static void open_stopwatch(void)
 {
     if (s_stopwatch == NULL) {
         s_stopwatch = clock_page(s_clock, "秒表", on_sw_back);
-        muse_stopwatch_enter(&s_stopwatch);
+        muse_stopwatch_enter(&s_sw);
         s_sw_last_state = MUSE_STOPWATCH_IDLE;
         /* The big time: a flex row, "MM:SS" in the 48 px clock font
          * and ".t" in Montserrat 28, bottom-aligned. The small label
@@ -1006,7 +1007,7 @@ void muse_clock_ui_tick(void)
         /* The display only refreshes while awake, and the tick never
          * pokes the sleep timer: the screen still goes dark on
          * schedule, and the stopwatch keeps counting through it. */
-        if (muse_stopwatch_state(&s_stopwatch) != s_sw_last_state) {
+        if (muse_stopwatch_state(&s_sw) != s_sw_last_state) {
             sw_refresh_buttons();
         }
         sw_refresh_time();
