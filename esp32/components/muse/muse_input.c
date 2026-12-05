@@ -695,7 +695,12 @@ static void alarm_poll(void)
          * the stop re-arms it, and the clock check catches a target
          * that passed during the ring. */
         const bool have_alarm = muse_settings_alarm_on();
-        const bool have_cd = muse_countdown_target(&s_countdown) != 0;
+        /* A paused countdown holds no slot, but one that fired (its target
+         * reached, or a pause landing on it) still owes its ring: without
+         * FIRED here, that ring would never start. */
+        const muse_countdown_state_t cd_state = muse_countdown_state(&s_countdown);
+        const bool cd_running = cd_state == MUSE_COUNTDOWN_RUNNING;
+        const bool have_cd = cd_running || cd_state == MUSE_COUNTDOWN_FIRED;
         if (!have_alarm && !have_cd) {
             return;
         }
@@ -713,12 +718,13 @@ static void alarm_poll(void)
         const bool alarm_due =
             have_alarm &&
             ((s_alarm_target && have_now && now >= s_alarm_target) ||
-             (chip && !have_cd));
+             (chip && !cd_running));
         if (alarm_due) {
             alarm_start(chip ? "rtc" : "clock");
             return;
         }
-        if (muse_countdown_fire(&s_countdown, have_now ? now : 0)) {
+        if (muse_countdown_fire(&s_countdown, have_now ? now : 0) ||
+            muse_countdown_state(&s_countdown) == MUSE_COUNTDOWN_FIRED) {
             alarm_start_kind("rtc", true);
         }
         return;
