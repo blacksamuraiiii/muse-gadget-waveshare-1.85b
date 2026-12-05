@@ -77,8 +77,8 @@ static int clock_cy(void)
     return clock_h() / 2;
 }
 /* One row width for every second-level page (2026-12-05 redesign):
- * 320 px wide, 56 px tall, 12 px apart, the first row at y = 78. The
- * home page uses the 2x2 grid below instead. */
+ * 320 px wide, 56 px tall, 16 px radius. The home page uses the 2x2 grid
+ * below instead. */
 static int clock_row_w(void)
 {
     return 320;
@@ -86,10 +86,6 @@ static int clock_row_w(void)
 static int clock_row_x(void)
 {
     return 20;
-}
-static int clock_row_y(int i)
-{
-    return 78 + i * 68;
 }
 
 /* The home page's 2x2 grid: the interaction page's own card geometry
@@ -125,23 +121,6 @@ static void set_text_if_changed(lv_obj_t *label, const char *text)
     if (cur == NULL || strcmp(cur, text) != 0) {
         lv_label_set_text(label, text);
     }
-}
-
-/* A centered row or button: CARD background, 16 px CJK text. */
-static lv_obj_t *clock_row(lv_obj_t *page, int y, const char *text,
-                           lv_event_cb_t cb)
-{
-    lv_obj_t *row = muse_card(page, clock_row_w(), 56, 16);
-    lv_obj_set_pos(row, clock_row_x(), y);
-    lv_obj_t *label = lv_label_create(row);
-    lv_obj_set_style_text_font(label, muse_font_cjk(), 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(MUSE_THEME_TEXT), 0);
-    lv_label_set_text(label, text);
-    lv_obj_center(label);
-    if (cb != NULL) {
-        lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, NULL);
-    }
-    return row;
 }
 
 /* A home-grid card, the interaction page's own shape: 140x95, radius 18,
@@ -652,7 +631,7 @@ static void open_dial(void)
 static const uint8_t ALARM_DAY_MASKS[4] = {0x00, 0x7F, 0x3E, 0x41};
 
 static lv_obj_t *s_alarm_sw;
-static lv_obj_t *s_alarm_time_value;
+static lv_obj_t *s_alarm_big;      /* the 48 px time, tap for the wheels */
 static lv_obj_t *s_alarm_days_value;
 static lv_obj_t *s_alarm_hint;
 
@@ -664,7 +643,7 @@ static void alarm_refresh(void)
     char buf[16];
     snprintf(buf, sizeof(buf), "%02u:%02u", muse_settings_alarm_hour(),
              muse_settings_alarm_min());
-    set_text_if_changed(s_alarm_time_value, buf);
+    set_text_if_changed(s_alarm_big, buf);
     set_text_if_changed(s_alarm_days_value,
                         muse_alarm_ui_days_cn(muse_settings_alarm_days()));
     /* The switch follows the setting, whichever side changed it. */
@@ -736,9 +715,22 @@ static void open_alarm(void)
 {
     if (s_alarm == NULL) {
         s_alarm = clock_page(s_clock, "闹钟", on_alarm_back);
-        /* The switch row: label + switch, the Settings row style. */
-        lv_obj_t *sw_row = muse_card(s_alarm, clock_row_w(), 48, 12);
-        lv_obj_set_pos(sw_row, clock_row_x(), clock_row_y(0));
+        /* The time is the page's focal point (2026-12-05 redesign): 48 px
+         * digits you tap for the wheels, then two rows -- on/off and repeat
+         * -- the same shape as the other Clock pages. */
+        s_alarm_big = lv_label_create(s_alarm);
+        lv_obj_set_style_text_font(s_alarm_big, &muse_font_clock_48, 0);
+        lv_obj_set_style_text_color(s_alarm_big,
+                                    lv_color_hex(MUSE_THEME_TEXT), 0);
+        lv_label_set_text(s_alarm_big, "");
+        lv_obj_align(s_alarm_big, LV_ALIGN_TOP_MID, 0, 84);
+        lv_obj_add_flag(s_alarm_big, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(s_alarm_big, 16);
+        lv_obj_add_event_cb(s_alarm_big, on_alarm_time, LV_EVENT_CLICKED,
+                            NULL);
+        /* Row 1: the on/off switch. */
+        lv_obj_t *sw_row = muse_card(s_alarm, clock_row_w(), 56, 16);
+        lv_obj_set_pos(sw_row, clock_row_x(), 156);
         lv_obj_set_flex_flow(sw_row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(sw_row, LV_FLEX_ALIGN_START,
                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -747,7 +739,7 @@ static void open_alarm(void)
         lv_obj_set_style_text_font(sw_label, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(sw_label, lv_color_hex(MUSE_THEME_TEXT),
                                     0);
-        lv_label_set_text(sw_label, "闹钟");
+        lv_label_set_text(sw_label, "启用");
         lv_obj_set_flex_grow(sw_label, 1);
         s_alarm_sw = lv_switch_create(sw_row);
         lv_obj_set_size(s_alarm_sw, 60, 32);
@@ -758,29 +750,9 @@ static void open_alarm(void)
                                   LV_PART_INDICATOR | LV_STATE_CHECKED);
         lv_obj_add_event_cb(s_alarm_sw, on_alarm_sw, LV_EVENT_VALUE_CHANGED,
                             NULL);
-        /* The time and repeat rows: label + value, no chevron -- the
-         * mockup has none, and Settings rows never had one. */
-        lv_obj_t *time_row = muse_card(s_alarm, clock_row_w(), 48, 12);
-        lv_obj_set_pos(time_row, clock_row_x(), clock_row_y(1));
-        lv_obj_set_flex_flow(time_row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(time_row, LV_FLEX_ALIGN_START,
-                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_hor(time_row, 16, 0);
-        lv_obj_set_style_pad_column(time_row, 12, 0);
-        lv_obj_t *time_label = lv_label_create(time_row);
-        lv_obj_set_style_text_font(time_label, muse_font_cjk(), 0);
-        lv_obj_set_style_text_color(time_label,
-                                    lv_color_hex(MUSE_THEME_TEXT), 0);
-        lv_label_set_text(time_label, "时间");
-        lv_obj_set_flex_grow(time_label, 1);
-        s_alarm_time_value = lv_label_create(time_row);
-        lv_obj_set_style_text_font(s_alarm_time_value, muse_font_cjk(), 0);
-        lv_obj_set_style_text_color(s_alarm_time_value,
-                                    lv_color_hex(MUSE_THEME_DIM), 0);
-        lv_label_set_text(s_alarm_time_value, "");
-        lv_obj_add_event_cb(time_row, on_alarm_time, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *days_row = muse_card(s_alarm, clock_row_w(), 48, 12);
-        lv_obj_set_pos(days_row, clock_row_x(), clock_row_y(2));
+        /* Row 2: the repeat rule (tap left half = previous, right = next). */
+        lv_obj_t *days_row = muse_card(s_alarm, clock_row_w(), 56, 16);
+        lv_obj_set_pos(days_row, clock_row_x(), 224);
         lv_obj_set_flex_flow(days_row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(days_row, LV_FLEX_ALIGN_START,
                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -849,7 +821,7 @@ static void open_cd_set(void)
          * on their own. */
         const int roller_w = clock_w() < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL
                                              : MUSE_ALARM_UI_ROLLER_W;
-        const int dx = roller_w / 2 + 17;
+        const int dx = roller_w / 2 + 8;
         const int wheel_h = 110;
         const int wheel_top = 84;
         s_cd_min_roller = muse_alarm_ui_make_roller_at(s_cd_set, -dx, dur / 60,
