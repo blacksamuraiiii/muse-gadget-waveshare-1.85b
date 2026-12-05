@@ -1,0 +1,7 @@
+# Classic ESP32 only (ESP-IDF loads sdkconfig.defaults.<target> after
+# sdkconfig.defaults). Keep ESP-IDF's internal DMA reserve here, as before:
+# the firmware's own reserve (CONFIG_HOMEHUB_DMA_RESERVE_KB, main/main.c)
+# is not offered on this chip, because its startup stacks hold the top
+# 128 KB of internal RAM until main_task starts, so a constructor would find
+# only about 78 KB of DMA-capable heap on the PSRAM boards.
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536

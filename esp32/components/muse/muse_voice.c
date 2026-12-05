@@ -37,6 +37,9 @@
 #include "muse_settings.h"
 #include "muse_state.h"
 #include "muse_wifi.h"
+#if CONFIG_MUSE_RESEND_NOTES
+#include "muse_resend.h"
+#endif
 
 static const char *TAG = "muse_voice";
 
@@ -102,7 +105,14 @@ static const char *TAG = "muse_voice";
 #else
 #define HOLD_NOTES 0   /* no PSRAM: a press needs Hatch */
 #endif
+#if CONFIG_MUSE_RESEND_NOTES
+/* Tried until Muse has it (muse_resend.h); the oldest makes room for a new one. */
+#define HELD_MAX CONFIG_MUSE_RESEND_NOTES_MAX
+#define HELD_BYTES ((size_t)CONFIG_MUSE_RESEND_NOTES_KB * 1024)
+#define MAY_HAVE_IT "MAY HAVE SENT - SEE MUSE APP"
+#else
 #define HELD_MAX 4
+#endif
 #define HELD_TRIES 8                            /* then a saved note is dropped */
 #define HELD_POLL_MS 5000                       /* resting with notes saved: check for Wi-Fi this often */
 #define HELD_KEEP_US (30LL * 60 * 1000000)      /* muse_voice_notes_waiting() */
@@ -148,6 +158,8 @@ static int s_settle;
 static int16_t *s_rec;   /* MAX_FRAMES */
 static size_t s_rec_n, s_sent;
 static bool s_live = true;
+static bool s_fail_caption;   /* the idle caption is a failed turn's */
+static bool s_fail_away;      /* and Muse has been out of reach since */
 static bool s_tried;     /* it went to Hatch */
 
 typedef struct {
@@ -503,11 +515,12 @@ static void go_idle(const char *caption);
 /*
  * Plays Hatch's reply as it arrives, with its text as the caption. Returns
  * true if interrupted by a new press. *delivered: the VM has the note.
+ * opening: the caption until there's a transcript or reply.
  */
-static bool hatch_reply(bool *delivered)
+static bool hatch_reply(bool *delivered, const char *opening)
 {
     muse_state_set_mode(MUSE_MODE_THINKING);
-    muse_state_set_caption("SENDING VOICE NOTE");   /* until there's a transcript or reply */
+    muse_state_set_caption("%s", opening);   /* until there's a transcript or reply */
     static int16_t buf[MUSE_AUDIO_CHUNK];
     static const int16_t silence[MUSE_AUDIO_CHUNK];
     char text[96];
@@ -554,6 +567,8 @@ static bool hatch_reply(bool *delivered)
                 ESP_LOGW(TAG, "muse: %s", text);
                 muse_state_set_level(0);
                 go_idle(text);
+                s_fail_caption = true;   /* cleared once Muse is back (voice_task) */
+                s_fail_away = false;
                 return false;
             default:
                 break;
@@ -612,6 +627,7 @@ static void go_idle(const char *caption)
      * rather than at the last loop poke mid-reply. */
     muse_state_poke();
     muse_state_set_caption("%s", caption);
+    s_fail_caption = false;   /* a newer caption replaces a failed turn's */
 }
 
 /* Why a press can't go to Hatch; voice notes only go there. */
@@ -766,13 +782,71 @@ static bool press_waiting(void)
 
 static void back_off(void)
 {
+#if CONFIG_MUSE_RESEND_NOTES
+    s_next_send_us = esp_timer_get_time() + muse_resend_delay_us(s_held[0].tries);
+#else
     s_next_send_us = esp_timer_get_time() + s_send_backoff_us;
     s_send_backoff_us = s_send_backoff_us * 2 > RETRY_MAX_US ? RETRY_MAX_US : s_send_backoff_us * 2;
+#endif
 }
+
+static void drop_oldest(void)
+{
+    free(s_held[0].pcm);
+    s_held_count--;
+    memmove(s_held, s_held + 1, s_held_count * sizeof(s_held[0]));
+    if (!s_held_count) {
+        s_next_send_us = 0;
+        s_send_backoff_us = RETRY_MIN_US;
+    }
+}
+
+#if CONFIG_MUSE_RESEND_NOTES
+/* Drops the oldest saved notes until one more of `frames` fits; false if it can't. */
+static bool make_room(size_t frames)
+{
+    size_t sizes[HELD_MAX];
+    for (int i = 0; i < s_held_count; i++) {
+        sizes[i] = s_held[i].frames * sizeof(int16_t);
+    }
+    int drop = muse_resend_make_room(sizes, s_held_count, HELD_MAX, HELD_BYTES, frames * sizeof(int16_t));
+    if (drop < 0) {
+        ESP_LOGW(TAG, "a %.1fs note is more than the %u KB kept to send again", (double)frames / MUSE_AUDIO_RATE,
+                 (unsigned)(HELD_BYTES / 1024));
+        return false;
+    }
+    while (drop--) {
+        ESP_LOGW(TAG, "dropped the oldest saved note (%.1fs, %d tries) to keep a new one",
+                 (double)s_held[0].frames / MUSE_AUDIO_RATE, s_held[0].tries);
+        drop_oldest();
+    }
+    return true;
+}
+
+/* A note that isn't kept to send again: Muse refused it, or may have it. */
+static void drop_unsendable(muse_chat_fail_t why, bool quiet)
+{
+    bool refused = why == MUSE_CHAT_FAIL_REFUSED;
+    ESP_LOGW(TAG, "not sending a note again: %s", refused ? "Muse refused it" : "it went up whole, unacknowledged");
+    const char *caption = refused ? "MUSE DIDN'T TAKE IT" : MAY_HAVE_IT;
+    if (quiet) {
+        muse_state_set_caption("%s", caption);
+    } else {
+        go_idle(caption);
+    }
+}
+#endif
 
 /* Saves the note just recorded to send later. `tried`: Hatch failed it, so it waits out the backoff. */
 static void hold_rec(bool tried)
 {
+#if CONFIG_MUSE_RESEND_NOTES
+    if (s_rec_n && !make_room(s_rec_n)) {
+        drop_rec();
+        go_idle("COULDN'T SAVE THE NOTE");
+        return;
+    }
+#endif
     if (s_held_count >= HELD_MAX) {   /* can_record() leaves room: not expected */
         drop_rec();
         go_idle("COULDN'T SAVE THE NOTE");
@@ -800,17 +874,6 @@ static void hold_rec(bool tried)
     }
     ESP_LOGI(TAG, "saved a %.1fs note to send later (%d waiting)", (double)s_rec_n / MUSE_AUDIO_RATE, s_held_count);
     go_idle(tried ? "SAVED, WILL TRY AGAIN" : "SAVED, SENDS WHEN ONLINE");
-}
-
-static void drop_oldest(void)
-{
-    free(s_held[0].pcm);
-    s_held_count--;
-    memmove(s_held, s_held + 1, s_held_count * sizeof(s_held[0]));
-    if (!s_held_count) {
-        s_next_send_us = 0;
-        s_send_backoff_us = RETRY_MIN_US;
-    }
 }
 
 typedef enum {
@@ -855,8 +918,8 @@ static feed_t feed_rest(const int16_t *pcm, size_t frames, size_t *sent, bool yi
     return FED;
 }
 
-/* Asleep: waits for the VM to have the note just sent. */
-static bool wait_delivered(void)
+/* Waits for the VM to have the note just sent; returns the event that says so, or NONE. */
+static muse_hatch_ev_t wait_landed(void)
 {
     char text[96];
     int64_t give_up = esp_timer_get_time() + ACK_WAIT_US;
@@ -864,19 +927,71 @@ static bool wait_delivered(void)
         muse_hatch_ev_t ev;
         while ((ev = muse_hatch_turn_event(text, sizeof(text))) != MUSE_HATCH_EV_NONE) {
             if (ev == MUSE_HATCH_EV_SENT || ev == MUSE_HATCH_EV_REPLY || ev == MUSE_HATCH_EV_DONE) {
-                return true;
+                return ev;
             }
             if (ev == MUSE_HATCH_EV_ERROR) {
                 ESP_LOGW(TAG, "muse: %s", text);
-                return false;
+                return MUSE_HATCH_EV_NONE;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     ESP_LOGW(TAG, "no word that the note arrived");
-    return false;
+    return MUSE_HATCH_EV_NONE;
 }
 
+#if CONFIG_MUSE_RESEND_NOTES
+/*
+ * Sends the oldest saved note again, quietly: the screen changes only once
+ * it lands or won't be sent again. Once the VM has it, awake, its reply
+ * plays like any other; asleep, the reply waits in the app. A try that
+ * failed in a way worth another waits out muse_resend_delay_us(). A press
+ * while it goes up comes first, and the note stays saved. Returns true if a
+ * press interrupted the reply.
+ */
+static bool send_held(bool asleep)
+{
+    held_note_t *h = &s_held[0];
+    ESP_LOGI(TAG, "sending a saved note%s: %.1fs, from %llds ago, try %d", asleep ? " (asleep)" : "",
+             (double)h->frames / MUSE_AUDIO_RATE, (long long)((esp_timer_get_time() - h->at_us) / 1000000),
+             h->tries + 1);
+    muse_hatch_turn_begin();
+    size_t sent = 0;
+    feed_t fed = feed_rest(h->pcm, h->frames, &sent, true);
+    muse_hatch_ev_t landed = fed == FED ? wait_landed() : MUSE_HATCH_EV_NONE;
+    if (landed == MUSE_HATCH_EV_NONE) {
+        muse_hatch_turn_cancel();
+        if (fed == FEED_PRESSED) {
+            return false;
+        }
+        muse_chat_fail_t why = muse_resend_outcome(muse_chat_turn_failure(), fed == FED);
+        if (why == MUSE_CHAT_FAIL_RETRY) {
+            h->tries++;
+            back_off();
+            ESP_LOGI(TAG, "saved note not sent, next try in %llds",
+                     (long long)((s_next_send_us - esp_timer_get_time()) / 1000000));
+            return false;
+        }
+        drop_oldest();
+        drop_unsendable(why, asleep);
+        return false;
+    }
+    ESP_LOGI(TAG, "saved note sent");
+    drop_oldest();
+    s_next_send_us = 0;   /* the next one right away */
+    if (asleep || landed == MUSE_HATCH_EV_DONE) {
+        muse_hatch_turn_cancel();   /* asleep, the reply is left for the app */
+        if (asleep) {
+            muse_state_set_caption("SAVED NOTE SENT");
+        } else {
+            go_idle("SAVED NOTE SENT");
+        }
+        return false;
+    }
+    bool delivered;
+    return hatch_reply(&delivered, "SAVED NOTE SENT");
+}
+#else
 /*
  * Sends the oldest saved note. Awake, it's a turn like any other, reply and
  * all; asleep (quiet), it's done once the VM has the note, and the reply
@@ -898,9 +1013,9 @@ static bool send_held(bool quiet)
     feed_t fed = feed_rest(h->pcm, h->frames, &sent, true);
     bool delivered = false, interrupted = false;
     if (fed == FED && quiet) {
-        delivered = wait_delivered();
+        delivered = wait_landed() != MUSE_HATCH_EV_NONE;
     } else if (fed == FED) {
-        interrupted = hatch_reply(&delivered);
+        interrupted = hatch_reply(&delivered, "SENDING VOICE NOTE");
     }
     if (fed != FED || quiet) {
         muse_hatch_turn_cancel();   /* asleep, the reply is left for the app */
@@ -935,6 +1050,7 @@ static bool send_held(bool quiet)
     }
     return false;
 }
+#endif
 
 /*
  * Whether to send a saved note now: Hatch within reach and the backoff over.
@@ -987,19 +1103,28 @@ static bool finish_note(void)
             }
         }
         if (fed) {
-            interrupted = hatch_reply(&delivered);
+            interrupted = hatch_reply(&delivered, "SENDING VOICE NOTE");
         }
         if (delivered || interrupted) {
             drop_rec();
-        } else {
-            hold_rec(s_tried);
+            return interrupted;
         }
+#if CONFIG_MUSE_RESEND_NOTES
+        /* Saved only if Muse can't have it: not refused, and not all of it went up. */
+        muse_chat_fail_t why = s_tried ? muse_resend_outcome(muse_chat_turn_failure(), fed) : MUSE_CHAT_FAIL_RETRY;
+        if (why != MUSE_CHAT_FAIL_RETRY) {
+            drop_rec();
+            drop_unsendable(why, false);
+            return false;
+        }
+#endif
+        hold_rec(s_tried);
         return interrupted;
     }
 #endif
     muse_hatch_turn_end();   /* before the chirp, which takes ~90 ms */
     muse_audio_chirp(0);
-    return hatch_reply(&delivered);
+    return hatch_reply(&delivered, "SENDING VOICE NOTE");
 }
 
 /*
@@ -1019,10 +1144,12 @@ static bool can_record(void)
         go_idle("SET UP MUSE FIRST");
         return false;
     }
+#if !CONFIG_MUSE_RESEND_NOTES   /* with it, the oldest saved note makes room */
     if ((!ready || s_held_count) && s_held_count >= HELD_MAX) {
         go_idle("NOTES STILL WAITING TO SEND");
         return false;
     }
+#endif
     if (ready && s_held_count) {
         s_next_send_us = 0;   /* the saved ones go first, right after */
     }
@@ -1094,6 +1221,19 @@ static void voice_task(void *arg)
                 s_loopback = false;
                 muse_audio_loopback_test(muse_settings_volume());
                 pre_reset();
+            }
+            if (s_fail_caption && muse_state_mode(NULL) == MUSE_MODE_IDLE) {
+                /* A turn that failed as Muse went out of reach keeps its
+                 * caption until Muse is back. One that failed with Muse
+                 * still connected (no reply, say) keeps it. */
+                muse_hatch_status_t hst;
+                muse_hatch_status(&hst);
+                if (hst.state != MUSE_HATCH_REACHABLE) {
+                    s_fail_away = true;
+                } else if (s_fail_away) {
+                    s_fail_caption = false;
+                    muse_state_set_caption("%s", "");
+                }
             }
             /* The 20 ms read paces this loop. */
             idle_capture();

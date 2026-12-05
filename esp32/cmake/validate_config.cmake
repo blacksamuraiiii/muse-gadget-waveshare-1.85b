@@ -49,6 +49,14 @@ if((NOT CONFIG_LWIP_TCP_SND_BUF_DEFAULT EQUAL 16384 OR
         "ESP32 Device SDK requires TCP send buffer and receive window 16384 (up to 65535 on the C5 with sdkconfig.defaults.esp32c5: PSRAM, CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, 64+ dynamic RX buffers and 1-12 out-of-order segments; 5760 on the no-tunnel Cardputer ADV and AI Passport) for DMA headroom. ${GADGET_CONFIG_REGEN_HINT}")
 endif()
 
+# One internal DMA reserve: the firmware's (main/main.c) or, on the classic
+# ESP32, ESP-IDF's (sdkconfig.defaults.esp32), never both. From v6.0.3
+# ESP-IDF's also serves malloc() and reads as empty in the minimum free size.
+if(CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL AND CONFIG_HOMEHUB_DMA_RESERVE_KB)
+    message(FATAL_ERROR
+        "Two internal DMA reserves are on: set CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=0 to keep the firmware's (CONFIG_HOMEHUB_DMA_RESERVE_KB), or CONFIG_HOMEHUB_DMA_RESERVE_KB=0 to keep ESP-IDF's. ${GADGET_CONFIG_REGEN_HINT}")
+endif()
+
 # With BLE kept up after setup, the gadget keeps advertising a connectable
 # service. Any nearby device may connect to it and hold the connection, so a
 # single NimBLE connection would let it lock out everything else on BLE (the
