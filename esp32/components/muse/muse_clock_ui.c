@@ -92,19 +92,22 @@ static int clock_row_y(int i)
     return 78 + i * 68;
 }
 
-/* The home page's 2x2 grid (mockup v2, user decision 2026-12-05):
- * four 150x124 cards at (20,66)/(190,66)/(20,200)/(190,200), a 46 px
- * Material Symbols icon and an 18 px... label inside. */
-#define CLOCK_GRID_W 150
-#define CLOCK_GRID_H 124
-#define CLOCK_GRID_ICON 46
+/* The home page's 2x2 grid: the interaction page's own card geometry
+ * (140x95, radius 18, icon on top, title under it). The far corners sit
+ * 176 px from the centre, inside the round panel's 180 px radius -- the
+ * first 150x124 attempt put them at 225 px and the panel cropped them
+ * (user report 2026-12-05, photo). */
+#define CLOCK_GRID_W 140
+#define CLOCK_GRID_H 95
+#define CLOCK_GRID_ICON 52
+#define CLOCK_GRID_RADIUS 18
 static int clock_grid_x(int i)
 {
-    return (i % 2) ? 190 : 20;
+    return (i % 2) ? 185 : 35;
 }
 static int clock_grid_y(int i)
 {
-    return (i / 2) ? 200 : 66;
+    return (i / 2) ? 185 : 80;
 }
 static int clock_title_y(void)
 {
@@ -139,27 +142,31 @@ static lv_obj_t *clock_row(lv_obj_t *page, int y, const char *text,
     return row;
 }
 
-/* A home-grid card: CARD background, one recoloured Material icon above,
- * the name below. 150x124, radius 22 (mockup v2). */
+/* A home-grid card, the interaction page's own shape: 140x95, radius 18,
+ * icon on top, title under it. */
 static lv_obj_t *clock_grid_card(lv_obj_t *page, int i, const char *text,
                                  lv_event_cb_t cb)
 {
-    lv_obj_t *card = muse_card(page, CLOCK_GRID_W, CLOCK_GRID_H, 22);
+    lv_obj_t *card = muse_card(page, CLOCK_GRID_W, CLOCK_GRID_H,
+                               CLOCK_GRID_RADIUS);
     lv_obj_set_pos(card, clock_grid_x(i), clock_grid_y(i));
     lv_obj_t *icon = lv_image_create(card);
     lv_image_set_src(icon, MUSE_CLOCK_ART[i]);
-    /* The masters are 96 px A8 masks; draw them at 46 px. */
-    lv_image_set_scale(icon, (uint32_t)(CLOCK_GRID_ICON * 256 / 96));
+    /* The masters are 96 px A8 masks; draw them at 52 px. The object size
+     * must be set too: a scaled image keeps its source bounds otherwise,
+     * so the icon drifts off-centre (user report 2026-12-05). */
+    lv_image_set_scale(icon, (uint32_t)(256 * CLOCK_GRID_ICON / 96));
+    lv_obj_set_size(icon, CLOCK_GRID_ICON, CLOCK_GRID_ICON);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 6);
     lv_obj_set_style_image_recolor(icon,
                                    lv_color_hex(MUSE_CLOCK_ART_COLOR[i]), 0);
     lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
-    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 20);
     lv_obj_remove_flag(icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *label = lv_label_create(card);
     lv_obj_set_style_text_font(label, muse_font_cjk(), 0);
     lv_obj_set_style_text_color(label, lv_color_hex(MUSE_THEME_TEXT), 0);
     lv_label_set_text(label, text);
-    lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -16);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 64);
     lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(card, cb, LV_EVENT_CLICKED, NULL);
     return card;
@@ -323,12 +330,14 @@ static lv_obj_t *clock_page(lv_obj_t *parent, const char *title,
     lv_obj_remove_style_all(page);
     lv_obj_set_size(page, clock_w(), clock_h());
     lv_obj_set_scrollbar_mode(page, LV_SCROLLBAR_MODE_OFF);
-    /* No back arrow (user decision 2026-12-05): every second-level page
-     * is left by a long press anywhere on it, by the BOOT key, or by a
-     * right swipe (kept from before). The title is the project's own
-     * subpage title so the Clock pages match every other page. */
+    /* Back arrow as everywhere else in Settings; a long press, BOOT and a
+     * right swipe leave the page too (2026-12-05). The title is the
+     * project's own subpage title, so the Clock pages match every other
+     * page. The full-bleed pages (dial, countdown run) use
+     * clock_page_bare() instead. */
     lv_obj_remove_flag(page, LV_OBJ_FLAG_SCROLLABLE);
     muse_page_title(page, title, clock_title_y());
+    muse_back_button(page, back_cb);
     add_back_gesture(page, back_cb);
     lv_obj_add_event_cb(page, on_page_long_press, LV_EVENT_LONG_PRESSED,
                         (void *)back_cb);
@@ -431,7 +440,8 @@ lv_obj_t *muse_clock_ui_build(lv_obj_t *tile, lv_event_cb_t home_back_cb)
     lv_obj_set_size(s_home_rows, clock_w(), clock_h());
     lv_obj_set_scrollbar_mode(s_home_rows, LV_SCROLLBAR_MODE_OFF);
     lv_obj_remove_flag(s_home_rows, LV_OBJ_FLAG_SCROLLABLE);
-    muse_page_title(s_home_rows, "时钟", clock_title_y());
+    muse_page_title(s_home_rows, "Time", clock_title_y());
+    muse_back_button(s_home_rows, on_home_back);
     add_back_gesture(s_home_rows, on_home_back);
     lv_obj_add_event_cb(s_home_rows, on_page_long_press,
                         LV_EVENT_LONG_PRESSED, (void *)on_home_back);
