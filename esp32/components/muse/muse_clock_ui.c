@@ -111,7 +111,9 @@ static int clock_grid_y(int i)
 }
 static int clock_title_y(void)
 {
-    return 8;
+    /* Same line as the back arrow, the Settings subpages' own y (44), not
+     * jammed against the top edge (user, 2026-12-05: look at Wi-Fi / Muse). */
+    return 44;
 }
 
 static void set_text_if_changed(lv_obj_t *label, const char *text)
@@ -480,15 +482,18 @@ static lv_obj_t *s_dial_hands[3]; /* hour, minute, second */
 static lv_point_precise_t s_dial_hand_pts[3][2];
 static lv_obj_t *s_dial_dot;
 static lv_obj_t *s_dial_date;
-static lv_point_precise_t s_dial_tick_pts[12][2];
+static lv_point_precise_t s_dial_tick_pts[60][2];
 static int s_dial_last_sec = -1;
 static int s_dial_last_yday = -1;
 
-static void dial_set_hand(int idx, double angle_deg, int len)
+/* One hand: from `from` px off the pin (negative = a tail behind it) out to
+ * `len` px. The Muse demo's own proportions (clock.html): thick hour and
+ * minute hands with rounded caps, a thin second hand with a short tail. */
+static void dial_set_hand(int idx, double angle_deg, int from, int len)
 {
     const double rad = angle_deg * 3.14159265358979323846 / 180.0;
-    s_dial_hand_pts[idx][0].x = (float)dial_cx();
-    s_dial_hand_pts[idx][0].y = (float)dial_cy();
+    s_dial_hand_pts[idx][0].x = (float)(dial_cx() + from * sin(rad));
+    s_dial_hand_pts[idx][0].y = (float)(dial_cy() - from * cos(rad));
     s_dial_hand_pts[idx][1].x = (float)(dial_cx() + len * sin(rad));
     s_dial_hand_pts[idx][1].y = (float)(dial_cy() - len * cos(rad));
     lv_line_set_points(s_dial_hands[idx], s_dial_hand_pts[idx], 2);
@@ -527,10 +532,12 @@ static void dial_refresh(void)
     const int r = dial_r();
     /* The minute hand moves with the seconds, so it glides instead of
      * jumping once a minute; the hour hand moves with the minutes. */
-    dial_set_hand(0, ((lt.tm_hour % 12) + lt.tm_min / 60.0) * 30.0,
-                  (int)(r * 0.52));
-    dial_set_hand(1, (lt.tm_min + lt.tm_sec / 60.0) * 6.0, (int)(r * 0.78));
-    dial_set_hand(2, lt.tm_sec * 6.0, (int)(r * 0.88));
+    dial_set_hand(0, ((lt.tm_hour % 12) + lt.tm_min / 60.0) * 30.0, 10,
+                  (int)(r * 0.42));
+    dial_set_hand(1, (lt.tm_min + lt.tm_sec / 60.0) * 6.0, 8, (int)(r * 0.60));
+    /* The second hand stops well inside the numerals (0.78R) and carries
+     * the demo's short tail: at 0.70R its tip grazed the digits. */
+    dial_set_hand(2, lt.tm_sec * 6.0, (int)(-r * 0.14), (int)(r * 0.66));
 }
 
 static void on_dial_back(lv_event_t *e)
@@ -552,24 +559,26 @@ static void open_dial(void)
         lv_obj_set_style_radius(face, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_pos(face, dial_cx() - r, dial_cy() - r);
         lv_obj_remove_flag(face, LV_OBJ_FLAG_CLICKABLE);
-        /* Twelve ticks: the hour ticks run 0.84R-0.96R, the rest
-         * 0.90R-0.96R. Points are in page coordinates, the same as
-         * the snake and tracing lines. */
-        for (int i = 0; i < 12; i++) {
-            const double rad = i * 30.0 * 3.14159265358979323846 / 180.0;
-            const double inner = (i % 3 == 0) ? 0.84 : 0.90;
+        /* Sixty ticks, the Muse demo's own dial: a long white tick on every
+         * fifth minute, a short dim one in between (user, 2026-12-05: keep
+         * the small ticks). Points are in page coordinates, the same as the
+         * snake and tracing lines. */
+        for (int i = 0; i < 60; i++) {
+            const bool big = i % 5 == 0;
+            const double rad = i * 6.0 * 3.14159265358979323846 / 180.0;
+            const double inner = big ? 0.88 : 0.93;
             s_dial_tick_pts[i][0].x = (float)(dial_cx() + r * inner * sin(rad));
             s_dial_tick_pts[i][0].y = (float)(dial_cy() - r * inner * cos(rad));
-            s_dial_tick_pts[i][1].x = (float)(dial_cx() + r * 0.96 * sin(rad));
-            s_dial_tick_pts[i][1].y = (float)(dial_cy() - r * 0.96 * cos(rad));
+            s_dial_tick_pts[i][1].x = (float)(dial_cx() + r * 0.97 * sin(rad));
+            s_dial_tick_pts[i][1].y = (float)(dial_cy() - r * 0.97 * cos(rad));
             lv_obj_t *tick = lv_line_create(s_dial);
             lv_line_set_points(tick, s_dial_tick_pts[i], 2);
-            lv_obj_set_style_line_width(tick, i % 3 == 0 ? 3 : 2, 0);
-            lv_obj_set_style_line_color(tick, lv_color_hex(MUSE_THEME_TEXT),
-                                        0);
+            lv_obj_set_style_line_width(tick, big ? 4 : 2, 0);
+            lv_obj_set_style_line_color(
+                tick, lv_color_hex(big ? MUSE_THEME_TEXT : MUSE_THEME_DIM), 0);
             lv_obj_remove_flag(tick, LV_OBJ_FLAG_CLICKABLE);
         }
-        /* Numerals 1-12 at 0.72R. */
+        /* Numerals 1-12 at 0.78R (the hands stop inside them). */
         for (int i = 0; i < 12; i++) {
             const int n = i == 0 ? 12 : i;
             const double rad = i * 30.0 * 3.14159265358979323846 / 180.0;
@@ -581,14 +590,15 @@ static void open_dial(void)
                                         0);
             lv_label_set_text(num, buf);
             lv_obj_align(num, LV_ALIGN_CENTER,
-                         (int)(dial_cx() + r * 0.72 * sin(rad)) - clock_cx(),
-                         (int)(dial_cy() - r * 0.72 * cos(rad)) - clock_cy());
+                         (int)(dial_cx() + r * 0.78 * sin(rad)) - clock_cx(),
+                         (int)(dial_cy() - r * 0.78 * cos(rad)) - clock_cy());
             lv_obj_remove_flag(num, LV_OBJ_FLAG_CLICKABLE);
         }
-        /* The hands: hour and minute white, second ACCENT. */
+        /* The hands: the demo's proportions (hour 12 px, minute 7 px, a thin
+         * second hand with a tail). */
         static const uint32_t HAND_COLOR[3] = {MUSE_THEME_TEXT, MUSE_THEME_TEXT,
                                                MUSE_THEME_ACCENT};
-        static const int HAND_WIDTH[3] = {4, 3, 2};
+        static const int HAND_WIDTH[3] = {12, 7, 3};
         for (int i = 0; i < 3; i++) {
             s_dial_hands[i] = lv_line_create(s_dial);
             lv_line_set_points(s_dial_hands[i], s_dial_hand_pts[i], 2);
@@ -598,6 +608,15 @@ static void open_dial(void)
             lv_obj_set_style_line_rounded(s_dial_hands[i], true, 0);
             lv_obj_remove_flag(s_dial_hands[i], LV_OBJ_FLAG_CLICKABLE);
         }
+        /* The pin: a face-coloured hub drawn over the hands' roots, the
+         * ACCENT dot on top of it. */
+        lv_obj_t *hub = lv_obj_create(s_dial);
+        lv_obj_remove_style_all(hub);
+        lv_obj_set_size(hub, 22, 22);
+        lv_obj_set_style_bg_color(hub, lv_color_hex(MUSE_THEME_CARD), 0);
+        lv_obj_set_style_radius(hub, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_pos(hub, dial_cx() - 11, dial_cy() - 11);
+        lv_obj_remove_flag(hub, LV_OBJ_FLAG_CLICKABLE);
         s_dial_dot = lv_obj_create(s_dial);
         lv_obj_remove_style_all(s_dial_dot);
         lv_obj_set_size(s_dial_dot, 8, 8);
@@ -824,14 +843,15 @@ static void open_cd_set(void)
         const uint32_t dur = muse_input_countdown_duration_s();
         s_cd_set = clock_page(s_clock, "倒计时", on_cd_set_back);
         /* Two rollers, the alarm time page's own helper: minutes 00-99 on
-         * the left, seconds 00-59 on the right. Compressed to 108 px
-         * (user decision 2026-12-05) so Start and Reset share one row
-         * underneath, the same shape as the stopwatch's two buttons. */
+         * the left, seconds 00-59 on the right. Pushed down (2026-12-05)
+         * so neither wheel sits under the back arrow, and the 分/秒 hints
+         * are gone -- the 00-99 / 00-59 wheels read as minutes and seconds
+         * on their own. */
         const int roller_w = clock_w() < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL
                                              : MUSE_ALARM_UI_ROLLER_W;
         const int dx = roller_w / 2 + 17;
-        const int wheel_h = 108;
-        const int wheel_top = 52;
+        const int wheel_h = 110;
+        const int wheel_top = 84;
         s_cd_min_roller = muse_alarm_ui_make_roller_at(s_cd_set, -dx, dur / 60,
                                                        100, wheel_h, wheel_top);
         s_cd_sec_roller = muse_alarm_ui_make_roller_at(s_cd_set, dx, dur % 60,
@@ -841,30 +861,18 @@ static void open_cd_set(void)
         lv_obj_set_style_text_color(colon, lv_color_hex(MUSE_THEME_TEXT), 0);
         lv_label_set_text(colon, ":");
         lv_obj_align(colon, LV_ALIGN_TOP_MID, 0, wheel_top + wheel_h / 2 - 18);
-        lv_obj_t *min_label = lv_label_create(s_cd_set);
-        lv_obj_set_style_text_font(min_label, muse_font_cjk(), 0);
-        lv_obj_set_style_text_color(min_label,
-                                    lv_color_hex(MUSE_THEME_DIM), 0);
-        lv_label_set_text(min_label, "分");
-        lv_obj_align(min_label, LV_ALIGN_TOP_MID, -dx, wheel_top + wheel_h + 2);
-        lv_obj_t *sec_label = lv_label_create(s_cd_set);
-        lv_obj_set_style_text_font(sec_label, muse_font_cjk(), 0);
-        lv_obj_set_style_text_color(sec_label,
-                                    lv_color_hex(MUSE_THEME_DIM), 0);
-        lv_label_set_text(sec_label, "秒");
-        lv_obj_align(sec_label, LV_ALIGN_TOP_MID, dx, wheel_top + wheel_h + 2);
         /* Start and Reset, one row (2026-12-05). Reset puts the wheels back
          * on the 5:00 default without starting anything. */
-        clock_button(s_cd_set, clock_cx() - 145, 196, 140, 54,
+        clock_button(s_cd_set, clock_cx() - 145, 214, 140, 54,
                      MUSE_THEME_OK, "开始", 0x000000, on_cd_start, NULL);
-        clock_button(s_cd_set, clock_cx() + 5, 196, 140, 54,
+        clock_button(s_cd_set, clock_cx() + 5, 214, 140, 54,
                      MUSE_THEME_CARD, "重置", MUSE_THEME_TEXT, on_cd_reset,
                      NULL);
         lv_obj_t *hint = lv_label_create(s_cd_set);
         lv_obj_set_style_text_font(hint, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(hint, lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(hint, "滑动选时长，点开始计时");
-        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 268);
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 286);
     }
     page_bubble(s_cd_set);
     show_clock(s_cd_set);
@@ -944,28 +952,35 @@ static void on_cd_cancel(lv_event_t *e)
     open_cd_set();
 }
 
+static void on_cd_run_back(lv_event_t *e)
+{
+    (void)e;
+    /* Back, not Cancel: the countdown keeps running and the home card's
+     * 倒计时 tile opens this page again (user, 2026-12-05). */
+    back_to_home();
+}
+
 static void open_cd_run(void)
 {
     if (s_cd_run == NULL) {
-        s_cd_run = clock_page_bare(s_clock, on_cd_cancel);
-        /* No back arrow and no title: the run page is full-bleed, and
-         * Pause / Cancel are its only controls (a long press or BOOT
-         * leaves it too -- the countdown keeps running). */
+        s_cd_run = clock_page(s_clock, "倒计时", on_cd_run_back);
+        /* Same title and same button row as every other page: the run page
+         * used to be bare, which read as a different app (user, 2026-12-05). */
         s_cd_run_time = lv_label_create(s_cd_run);
         lv_obj_set_style_text_font(s_cd_run_time, &muse_font_clock_48, 0);
         lv_obj_set_style_text_color(s_cd_run_time,
                                     lv_color_hex(MUSE_THEME_TEXT), 0);
         lv_label_set_text(s_cd_run_time, "");
-        lv_obj_align(s_cd_run_time, LV_ALIGN_TOP_MID, 0, clock_cy() - 76);
+        lv_obj_align(s_cd_run_time, LV_ALIGN_TOP_MID, 0, 106);
         lv_obj_t *sub = lv_label_create(s_cd_run);
         lv_obj_set_style_text_font(sub, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(sub, lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(sub, "到时响铃");
-        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, clock_cy() - 4);
-        clock_button(s_cd_run, clock_cx() - 145, clock_cy() + 30, 140, 56,
+        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 168);
+        clock_button(s_cd_run, clock_cx() - 145, 214, 140, 54,
                      MUSE_THEME_CARD, "暂停", MUSE_THEME_TEXT, on_cd_pause,
                      &s_cd_pause_lbl);
-        clock_button(s_cd_run, clock_cx() + 5, clock_cy() + 30, 140, 56,
+        clock_button(s_cd_run, clock_cx() + 5, 214, 140, 54,
                      MUSE_THEME_DANGER, "取消", 0x000000, on_cd_cancel, NULL);
     }
     page_bubble(s_cd_run);
@@ -1089,7 +1104,7 @@ static void open_stopwatch(void)
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END,
                               LV_FLEX_ALIGN_CENTER);
-        lv_obj_align(row, LV_ALIGN_TOP_MID, 0, clock_cy() - 76);
+        lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 106);
         lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
         s_sw_big = lv_label_create(row);
         lv_obj_set_style_text_font(s_sw_big, &muse_font_clock_48, 0);
@@ -1106,13 +1121,11 @@ static void open_stopwatch(void)
         lv_obj_set_style_text_font(sub, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(sub, lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(sub, "计时从 RTC 走，熄屏也不停");
-        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, clock_cy() - 4);
-        s_sw_start_btn = clock_button(s_stopwatch, clock_cx() - 145,
-                                      clock_cy() + 30, 140, 56, MUSE_THEME_OK,
-                                      "开始", 0x000000, on_sw_start,
-                                      &s_sw_start_lbl);
-        s_sw_pause_btn = clock_button(s_stopwatch, clock_cx() + 5,
-                                      clock_cy() + 30, 140, 56,
+        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 168);
+        s_sw_start_btn = clock_button(s_stopwatch, clock_cx() - 145, 214, 140,
+                                      54, MUSE_THEME_OK, "开始", 0x000000,
+                                      on_sw_start, &s_sw_start_lbl);
+        s_sw_pause_btn = clock_button(s_stopwatch, clock_cx() + 5, 214, 140, 54,
                                       MUSE_THEME_CARD, "暂停",
                                       MUSE_THEME_TEXT, on_sw_pause,
                                       &s_sw_pause_lbl);
