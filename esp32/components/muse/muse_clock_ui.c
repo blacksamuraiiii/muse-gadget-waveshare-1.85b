@@ -161,6 +161,7 @@ static void clock_button_look(lv_obj_t *btn, uint32_t bg)
 /* ------------------------------------------------------------------ */
 
 static lv_obj_t *s_clock;        /* the home page, owned by Settings */
+static lv_obj_t *s_home_rows;    /* the home page's own contents (back, title, four rows) */
 static lv_obj_t *s_current;      /* the page currently shown */
 static lv_obj_t *s_dial;         /* the analogue dial page */
 static lv_obj_t *s_alarm;        /* the alarm page */
@@ -177,11 +178,21 @@ static void show_clock(lv_obj_t *page)
     if (page == NULL || s_current == page) {
         return;
     }
-    if (s_current != NULL) {
+    /* The home page itself is never hidden: every second-level page is
+     * its child, and LVGL hides a hidden parent's children with it --
+     * which showed up as a black screen (2026-12-05). Hide only the
+     * home page's own contents. */
+    if (s_current == s_clock) {
+        lv_obj_add_flag(s_home_rows, LV_OBJ_FLAG_HIDDEN);
+    } else {
         lv_obj_add_flag(s_current, LV_OBJ_FLAG_HIDDEN);
     }
     s_current = page;
-    lv_obj_remove_flag(page, LV_OBJ_FLAG_HIDDEN);
+    if (page == s_clock) {
+        lv_obj_remove_flag(s_home_rows, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(page, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 /* Drop the current second-level page (if any) and return home. The
@@ -213,7 +224,7 @@ static void back_to_home(void)
     }
     s_current = s_clock;
     lv_obj_delete_async(page);
-    lv_obj_remove_flag(s_clock, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(s_home_rows, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* The roller pointers are cleared with the page that owns them (see
@@ -291,17 +302,11 @@ static void on_home_stopwatch(lv_event_t *e)
 static void on_home_back(lv_event_t *e)
 {
     (void)e;
-    /* The home page is being left: clear every pointer first, so a
-     * stray tick cannot touch a page Settings is about to delete. */
-    s_dial = NULL;
-    s_alarm = NULL;
-    s_alarm_time = NULL;
-    s_cd_set = NULL;
-    s_cd_run = NULL;
-    s_stopwatch = NULL;
-    s_cd_min_roller = NULL;
-    s_cd_sec_roller = NULL;
-    s_current = NULL;
+    /* Settings keeps the Clock page alive -- it only shows its own home
+     * on the way out (on_clock_back) -- so nothing here is deleted and
+     * every pointer stays valid. Just drop any open second-level page
+     * and put the rows back before leaving. */
+    back_to_home();
     if (s_home_back_cb != NULL) {
         s_home_back_cb(e);
     }
@@ -318,18 +323,26 @@ lv_obj_t *muse_clock_ui_build(lv_obj_t *tile, lv_event_cb_t home_back_cb)
     s_stopwatch = NULL;
     s_cd_min_roller = NULL;
     s_cd_sec_roller = NULL;
+    s_home_rows = NULL;
 
     s_clock = lv_obj_create(tile);
     lv_obj_remove_style_all(s_clock);
     lv_obj_set_size(s_clock, clock_w(), clock_h());
     lv_obj_set_scrollbar_mode(s_clock, LV_SCROLLBAR_MODE_OFF);
-    muse_back_button(s_clock, on_home_back);
-    muse_page_title(s_clock, "时钟", 44);
-    add_back_gesture(s_clock, on_home_back);
-    clock_row(s_clock, clock_row_y(0), "时钟", on_home_dial);
-    clock_row(s_clock, clock_row_y(1), "闹钟", on_home_alarm);
-    clock_row(s_clock, clock_row_y(2), "倒计时", on_home_countdown);
-    clock_row(s_clock, clock_row_y(3), "秒表", on_home_stopwatch);
+    /* The home page's own contents sit in their own container, so a
+     * second-level page (a child of s_clock) can open without the home
+     * page being hidden -- see show_clock(). */
+    s_home_rows = lv_obj_create(s_clock);
+    lv_obj_remove_style_all(s_home_rows);
+    lv_obj_set_size(s_home_rows, clock_w(), clock_h());
+    lv_obj_set_scrollbar_mode(s_home_rows, LV_SCROLLBAR_MODE_OFF);
+    muse_back_button(s_home_rows, on_home_back);
+    muse_page_title(s_home_rows, "时钟", 44);
+    add_back_gesture(s_home_rows, on_home_back);
+    clock_row(s_home_rows, clock_row_y(0), "时钟", on_home_dial);
+    clock_row(s_home_rows, clock_row_y(1), "闹钟", on_home_alarm);
+    clock_row(s_home_rows, clock_row_y(2), "倒计时", on_home_countdown);
+    clock_row(s_home_rows, clock_row_y(3), "秒表", on_home_stopwatch);
     s_current = s_clock;
     return s_clock;
 }

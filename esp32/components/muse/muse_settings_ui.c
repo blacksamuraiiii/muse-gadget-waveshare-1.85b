@@ -1743,7 +1743,7 @@ static void build_home(lv_obj_t *tile)
     s_home = page(tile, "SETTINGS", false, &list);
     /* Clock first: it is the row the user reaches for most (2026-11-19,
      * then the Alarm row; the Clock page took the alarm in 2026-12-02). */
-    row(list, LV_SYMBOL_BELL, "时钟", &s_home_clock, on_nav, (void *)&CLOCK);
+    row(list, LV_SYMBOL_BELL, "Time", &s_home_clock, on_nav, (void *)&CLOCK);
     row(list, LV_SYMBOL_WIFI, "Wi-Fi", &s_home_wifi, on_nav, (void *)&WIFI);
     row(list, LV_SYMBOL_HOME, "Muse", &s_home_hatch, on_nav, (void *)&HATCH);
     row(list, LV_SYMBOL_AUDIO, "TTS", &s_home_speech, on_nav, (void *)&SPEECH);
