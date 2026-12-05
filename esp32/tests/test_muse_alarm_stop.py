@@ -26,6 +26,15 @@ so the day's real alarm still arms; a real ring stamps the date and
 the (h, m), and moving the alarm later the same day re-arms today,
 while an unchanged time keeps the F-A1 skip (a clock jump back over
 a ring that already fired still cannot ring twice).
+
+2026-12-02 (the Clock page): `alarm_start()` split into
+`alarm_start_kind(why, is_countdown)` plus a thin wrapper, and
+`alarm_arm_next()` no longer arms the chip itself -- it records the
+target and the slot sync (`rtc_slot_sync()`) arms the earlier of the
+alarm and the countdown. The A-10 check reads `alarm_start_kind`
+now, and the harness extracts `rtc_slot_sync` too, with the real
+`muse_countdown.c` linked in (no countdown is running in these
+scenarios, so the slot always picks the alarm).
 """
 import os
 from pathlib import Path
@@ -72,7 +81,9 @@ class AlarmStopTest(unittest.TestCase):
 
         # A-10: the ring timestamp is written before the ringing flag, so
         # the LVGL thread can never read a fresh flag with a stale time.
-        start = function(source, "void", "alarm_start")
+        # (2026-12-02: the body moved into alarm_start_kind; the
+        # alarm_start wrapper only forwards to it.)
+        start = function(source, "void", "alarm_start_kind")
         self.assertLess(start.index("s_alarm_ring_us = "),
                         start.index("s_alarm_ringing = true;"))
         branch = ring_branch(source)
@@ -88,6 +99,8 @@ class AlarmStopTest(unittest.TestCase):
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+
+#include "muse_countdown.h"
 
 /* ---- fakes: a controllable clock, board and RTC ---- */
 static int64_t fake_now_us;
@@ -129,6 +142,8 @@ static bool muse_rtc_now(time_t *out)
 static bool muse_rtc_present(void) { return true; }
 static int fake_alarm_h = 7;
 static int fake_alarm_m = 0;
+static bool fake_alarm_on = true;
+static bool muse_settings_alarm_on(void) { return fake_alarm_on; }
 static int muse_rtc_arm_wakeup_in(uint32_t secs)
 {
     (void)secs;
@@ -139,6 +154,7 @@ static int muse_rtc_arm_wakeup_weekly(uint32_t secs)
     (void)secs;
     return ESP_OK;
 }
+static int muse_rtc_disarm(void) { return ESP_OK; }
 static void set_asleep(bool asleep, const char *why) { (void)asleep; (void)why; }
 static void muse_state_poke(void) {}
 static void muse_state_set_caption(const char *fmt, ...) { (void)fmt; }
@@ -180,6 +196,11 @@ static int s_alarm_last_rung_h = -1;
 static int s_alarm_last_rung_m = -1;
 static bool s_talk_down_seen;
 static int alarm_stop_calls;
+/* 2026-12-02: the slot sync's shared state (the countdown itself is
+ * the real one, linked in below; it stays idle in these scenarios). */
+static muse_countdown_t s_countdown;
+static bool s_alarm_weekly;
+static bool s_ring_is_countdown;
 
 /* alarm_stop() stubbed: the decision is what this pins, not the re-arm. */
 static void alarm_stop(const char *why) { (void)why; alarm_stop_calls++; s_alarm_ringing = false; }
@@ -194,6 +215,9 @@ static void reset_alarm(void) {
     s_alarm_last_rung_h = -1;
     s_alarm_last_rung_m = -1;
     s_talk_down_seen = false;
+    s_alarm_weekly = false;
+    s_ring_is_countdown = false;
+    muse_countdown_init(&s_countdown);
     alarm_stop_calls = 0;
 }
 
@@ -211,7 +235,11 @@ static time_t mk_time(int day, int h, int m) {
     return mktime(&tm);
 }
 """
+        # Order matters (C11, no implicit declarations): the kind
+        # before its wrapper, the slot sync before the arm that calls it.
+        code += function(source, "void", "alarm_start_kind") + "\n"
         code += function(source, "void", "alarm_start") + "\n"
+        code += function(source, "void", "rtc_slot_sync") + "\n"
         code += function(source, "void", "alarm_arm_next") + "\n"
         code += function(source, "bool", "muse_input_alarm_stop") + "\n"
         code += function(source, "bool", "muse_input_alarm_ringing") + "\n"
@@ -329,7 +357,10 @@ int main(void) {
             path = Path(d)
             (path / "check.c").write_text(code)
             subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror",
-                            str(path / "check.c"), "-o", str(path / "check")],
+                            "-I", str(ROOT / "components" / "muse"),
+                            str(path / "check.c"),
+                            str(ROOT / "components" / "muse" / "muse_countdown.c"),
+                            "-o", str(path / "check")],
                            check=True)
             subprocess.run([str(path / "check")], check=True)
 

@@ -27,15 +27,16 @@
 #include "esp_mac.h"
 #include "esp_timer.h"
 
-#include "muse_alarm_ui.h"
 #include "muse_audio.h"
 #include "muse_battery.h"
 #include "muse_ble.h"
 #include "muse_board.h"
 #include "muse_chat.h"
+#include "muse_clock_ui.h"
 #include "muse_input.h"
 #include "muse_keypad.h"
 #include "muse_link.h"
+#include "muse_rtc.h"
 #include "muse_settings.h"
 #include "muse_state.h"
 #include "muse_text.h"
@@ -61,7 +62,7 @@ static int s_text_scale = 466;
 static lv_obj_t *s_tile;
 static lv_obj_t *s_current;
 static lv_obj_t *s_home, *s_wifi, *s_hatch, *s_speech, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power,
-    *s_text, *s_alarm, *s_alarm_time;
+    *s_text, *s_clock;
 
 /*
  * Only home is kept. A sub-page is built when it opens and deleted on the way
@@ -75,13 +76,12 @@ typedef struct {
 
 /* Home values. */
 static lv_obj_t *s_home_wifi, *s_home_hatch, *s_home_ble, *s_home_sound, *s_home_sleep, *s_home_battery, *s_about,
-    *s_home_update, *s_home_alarm, *s_home_speech;
+    *s_home_update, *s_home_clock, *s_home_speech;
 #if CONFIG_MUSE_VIDEO
 static lv_obj_t *s_home_camera;
 #endif
 
-/* Alarm page. */
-static lv_obj_t *s_alarm_sw, *s_alarm_time_val, *s_alarm_days_val, *s_alarm_hint;
+/* Clock page (the old Alarm page moved there, 2026-12-02). */
 
 /* Wi-Fi page. */
 static lv_obj_t *s_wifi_sw, *s_wifi_status, *s_wifi_saved, *s_wifi_scan_btn, *s_wifi_scan_lbl, *s_wifi_list;
@@ -380,7 +380,7 @@ static lv_obj_t *info_row(lv_obj_t *list, const char *text)
 static void drop(lv_obj_t *p)
 {
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_speech, &s_ble, &s_sound, &s_sleep, &s_battery,
-                                  &s_power, &s_update, &s_text, &s_alarm, &s_alarm_time };
+                                  &s_power, &s_update, &s_text, &s_clock };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (*pages[i] == p) {
             *pages[i] = NULL;
@@ -1518,105 +1518,21 @@ static void tick_sleep(void)
     s_sleep_shown = cur;
 }
 
-/* ---------- Alarm ---------- */
+/* ---------- Clock ---------- */
 
-/* Which half of a row was tapped: left goes down, right goes up (the SLEEP
- * page pattern - tap, no slider). */
-static int tap_direction(lv_event_t *e)
-{
-    lv_obj_t *obj = lv_event_get_target(e);
-    lv_area_t a;
-    lv_point_t p;
-    lv_obj_get_coords(obj, &a);
-    lv_indev_get_point(lv_indev_active(), &p);
-    return p.x < (a.x1 + a.x2) / 2 ? -1 : 1;
-}
-
-static void on_alarm_sw(lv_event_t *e)
-{
-    muse_settings_set_alarm_on(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
-}
-
-/* Leaving the time picker: the picker already saved the rollers, so this
- * only navigates back and drops the page (a fresh build reads the saved
- * time next time). */
-static void on_alarm_time_back(lv_event_t *e)
+/* The old Alarm page moved into the Clock page (2026-12-02): the
+ * Settings home row is now "时钟", and everything alarm -- the
+ * switch, the time picker, the repeat mask, the ring hint -- lives
+ * in muse_clock_ui.c. Leaving the Clock home page returns here. */
+static void on_clock_back(lv_event_t *e)
 {
     (void)e;
-    show(s_alarm);
-    drop(s_alarm_time);
+    show(s_home);
 }
 
-static void on_alarm_time(lv_event_t *e)
+static void build_clock_page(lv_obj_t *tile)
 {
-    (void)e;
-    if (!s_alarm_time) {
-        s_alarm_time = muse_alarm_ui_build_time_page(s_tile, on_alarm_time_back);
-    }
-    show(s_alarm_time);
-    muse_settings_ui_tick(true);   /* fill it in now, not at the next tick */
-}
-
-/* What the DAYS row steps through (docs/20261023-待办.md §2.1, four periods as
- * the user settled it): once, every day, workdays, weekends. Bit0 is Sunday,
- * like tm_wday, so workdays is Mon-Fri (0x3E) and weekends Sun+Sat (0x41). */
-static const char *const DAY_LABELS[] = {"Once", "Every day", "Workdays", "Weekends"};
-static const uint8_t DAY_MASKS[] = {0x00, 0x7F, 0x3E, 0x41};
-
-#define DAY_CHOICES ((int)(sizeof(DAY_MASKS) / sizeof(DAY_MASKS[0])))
-
-static int days_index(int days)
-{
-    for (int i = 0; i < DAY_CHOICES; i++) {
-        if (DAY_MASKS[i] == days) {
-            return i;
-        }
-    }
-    return -1;   /* a mask from a hand-edited NVS, or a combination no row offers */
-}
-
-static void on_alarm_days(lv_event_t *e)
-{
-    const int cur = days_index(muse_settings_alarm_days());
-    /* An unknown mask steps to the first entry rather than pretending to be one
-     * of them, so the row always ends up on something it can show. */
-    const int idx = cur < 0 ? 0
-                            : (cur + (tap_direction(e) > 0 ? 1 : DAY_CHOICES - 1)) % DAY_CHOICES;
-    muse_settings_set_alarm_days(DAY_MASKS[idx]);
-}
-
-static void build_alarm_page(lv_obj_t *tile)
-{
-    lv_obj_t *list;
-    s_alarm = page(tile, "ALARM", true, &list);
-    s_alarm_sw = switch_row(list, "Alarm", muse_settings_alarm_on(), on_alarm_sw);
-    row(list, NULL, "Time", &s_alarm_time_val, on_alarm_time, NULL);
-    row(list, NULL, "Days", &s_alarm_days_val, on_alarm_days, NULL);
-    s_alarm_hint = note(list, "");
-    note(list, "Tap Time to pick the time. Days steps once, every day, workdays or weekends. Tap its "
-               "left half to go down, the right to go up. The alarm rings 30 s, any key stops it, and "
-               "the clock chip keeps the time so it rings with the screen off.");
-}
-
-static void tick_alarm(void)
-{
-    if (s_alarm_sw == NULL) {
-        return;
-    }
-    {
-        /* One value per set_val(), so the HH:MM row formats locally. */
-        char hm[16];
-        snprintf(hm, sizeof(hm), "%02d:%02d",
-                 muse_settings_alarm_hour(), muse_settings_alarm_min());
-        set_text(s_alarm_time_val, hm);
-    }
-    const int di = days_index(muse_settings_alarm_days());
-    set_text(s_alarm_days_val, di < 0 ? "Custom" : DAY_LABELS[di]);
-    const bool on = muse_settings_alarm_on();
-    if (on != lv_obj_has_state(s_alarm_sw, LV_STATE_CHECKED)) {
-        lv_obj_set_state(s_alarm_sw, LV_STATE_CHECKED, on);
-    }
-    set_text(s_alarm_hint, muse_input_alarm_ringing() ? "Ringing now - any key stops it" : "");
+    s_clock = muse_clock_ui_build(tile, on_clock_back);
 }
 
 /* ---------- Battery ---------- */
@@ -1807,7 +1723,7 @@ static const page_t SPEECH = { &s_speech, build_speech_page };
 static const page_t BLE = { &s_ble, build_ble_page };
 static const page_t SOUND = { &s_sound, build_sound_page };
 static const page_t SLEEP = { &s_sleep, build_sleep_page };
-static const page_t ALARM = { &s_alarm, build_alarm_page };
+static const page_t CLOCK = { &s_clock, build_clock_page };
 static const page_t BATTERY = { &s_battery, build_battery_page };
 static const page_t POWER = { &s_power, build_power_page };
 static const page_t UPDATE = { &s_update, build_update_page };
@@ -1825,8 +1741,9 @@ static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *list;
     s_home = page(tile, "SETTINGS", false, &list);
-    /* Alarm first: it is the row the user reaches for most (2026-11-19). */
-    row(list, LV_SYMBOL_BELL, "Alarm", &s_home_alarm, on_nav, (void *)&ALARM);
+    /* Clock first: it is the row the user reaches for most (2026-11-19,
+     * then the Alarm row; the Clock page took the alarm in 2026-12-02). */
+    row(list, LV_SYMBOL_BELL, "时钟", &s_home_clock, on_nav, (void *)&CLOCK);
     row(list, LV_SYMBOL_WIFI, "Wi-Fi", &s_home_wifi, on_nav, (void *)&WIFI);
     row(list, LV_SYMBOL_HOME, "Muse", &s_home_hatch, on_nav, (void *)&HATCH);
     row(list, LV_SYMBOL_AUDIO, "TTS", &s_home_speech, on_nav, (void *)&SPEECH);
@@ -1881,13 +1798,11 @@ static void tick_home(void)
         set_text(s_home_sound, "Muted");
     }
     set_text(s_home_sleep, sleep_name(muse_settings_sleep_s()));
-    if (muse_settings_alarm_on()) {
-        char alarm[16];
-        snprintf(alarm, sizeof(alarm), "%02d:%02d", muse_settings_alarm_hour(),
-                 muse_settings_alarm_min());
-        set_text(s_home_alarm, alarm);
-    } else {
-        set_text(s_home_alarm, "Off");
+    {
+        /* The Clock row shows the time itself now (the alarm's HH:MM
+         * moved onto the Clock page). */
+        char now[16];
+        set_text(s_home_clock, muse_rtc_clock_str(now, sizeof(now)) ? now : "--");
     }
 
     muse_power_t p = muse_state_power();
@@ -1952,8 +1867,8 @@ void muse_settings_ui_tick(bool visible)
         tick_sound();
     } else if (s_current == s_sleep) {
         tick_sleep();
-    } else if (s_current == s_alarm) {
-        tick_alarm();
+    } else if (s_current == s_clock) {
+        muse_clock_ui_tick();
     } else if (s_current == s_battery) {
         tick_battery();
     } else if (s_current == s_update) {

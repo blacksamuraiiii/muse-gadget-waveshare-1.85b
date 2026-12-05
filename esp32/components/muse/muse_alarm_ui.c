@@ -71,9 +71,8 @@ static void realign_ring_hint(void)
 
 LV_FONT_DECLARE(muse_font_clock_48);
 
-#define ROLLER_H 126   /* three visible rows */
-#define ROLLER_W 110
-#define ROLLER_W_SMALL 84
+/* Roller geometry lives in muse_alarm_ui.h (MUSE_ALARM_UI_ROLLER_*):
+ * the Clock page's countdown roller shares it. */
 
 static lv_obj_t *s_hour_roller, *s_min_roller;
 static lv_event_cb_t s_back_cb;   /* settings page: navigate back to Alarm */
@@ -115,13 +114,15 @@ static void roller_options(char *buf, size_t cap, int count)
     }
 }
 
-static lv_obj_t *make_roller(lv_obj_t *page, int x, int value, int count)
+lv_obj_t *muse_alarm_ui_make_roller(lv_obj_t *page, int x, int value, int count)
 {
-    char opts[60 * 3 + 1];
+    /* 100 options of "NN\n" is the most any caller asks for (the
+     * countdown's minute wheel); a 60-option buffer overflowed it. */
+    char opts[100 * 3 + 1];
     roller_options(opts, sizeof(opts), count);
     lv_obj_t *r = lv_roller_create(page);
-    lv_obj_set_size(r, muse_board->width < 300 ? ROLLER_W_SMALL : ROLLER_W, ROLLER_H);
-    lv_obj_align(r, LV_ALIGN_TOP_MID, x, muse_board->height / 2 - ROLLER_H / 2);
+    lv_obj_set_size(r, muse_board->width < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL : MUSE_ALARM_UI_ROLLER_W, MUSE_ALARM_UI_ROLLER_H);
+    lv_obj_align(r, LV_ALIGN_TOP_MID, x, muse_board->height / 2 - MUSE_ALARM_UI_ROLLER_H / 2);
     lv_roller_set_options(r, opts, LV_ROLLER_MODE_INFINITE);
     lv_roller_set_visible_row_count(r, 3);
     lv_roller_set_selected(r, (uint16_t)value, LV_ANIM_OFF);
@@ -170,10 +171,10 @@ lv_obj_t *muse_alarm_ui_build_time_page(lv_obj_t *tile, lv_event_cb_t back_cb)
         lv_obj_align(b, LV_ALIGN_TOP_LEFT, 4, 0);
     }
 
-    const int roller_w = muse_board->width < 300 ? ROLLER_W_SMALL : ROLLER_W;
+    const int roller_w = muse_board->width < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL : MUSE_ALARM_UI_ROLLER_W;
     const int dx = roller_w / 2 + 17;   /* room for the ":" between the wheels */
-    s_hour_roller = make_roller(p, -dx, muse_settings_alarm_hour(), 24);
-    s_min_roller = make_roller(p, dx, muse_settings_alarm_min(), 60);
+    s_hour_roller = muse_alarm_ui_make_roller(p, -dx, muse_settings_alarm_hour(), 24);
+    s_min_roller = muse_alarm_ui_make_roller(p, dx, muse_settings_alarm_min(), 60);
 
     lv_obj_t *colon = lv_label_create(p);
     lv_obj_set_style_text_font(colon, &lv_font_montserrat_28, 0);
@@ -185,18 +186,18 @@ lv_obj_t *muse_alarm_ui_build_time_page(lv_obj_t *tile, lv_event_cb_t back_cb)
     lv_obj_set_style_text_font(h, muse_font_cjk(), 0);
     lv_obj_set_style_text_color(h, lv_color_hex(MUSE_THEME_DIM), 0);
     lv_label_set_text(h, "时");
-    lv_obj_align(h, LV_ALIGN_TOP_MID, -dx, muse_board->height / 2 + ROLLER_H / 2 + 8);
+    lv_obj_align(h, LV_ALIGN_TOP_MID, -dx, muse_board->height / 2 + MUSE_ALARM_UI_ROLLER_H / 2 + 8);
     lv_obj_t *m = lv_label_create(p);
     lv_obj_set_style_text_font(m, muse_font_cjk(), 0);
     lv_obj_set_style_text_color(m, lv_color_hex(MUSE_THEME_DIM), 0);
     lv_label_set_text(m, "分");
-    lv_obj_align(m, LV_ALIGN_TOP_MID, dx, muse_board->height / 2 + ROLLER_H / 2 + 8);
+    lv_obj_align(m, LV_ALIGN_TOP_MID, dx, muse_board->height / 2 + MUSE_ALARM_UI_ROLLER_H / 2 + 8);
 
     lv_obj_t *hint = lv_label_create(p);
     lv_obj_set_style_text_font(hint, muse_font_cjk(), 0);
     lv_obj_set_style_text_color(hint, lv_color_hex(MUSE_THEME_DIM), 0);
     lv_label_set_text(hint, "Swipe to pick · saved on exit");
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, muse_board->height / 2 + ROLLER_H / 2 + 40);
+    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, muse_board->height / 2 + MUSE_ALARM_UI_ROLLER_H / 2 + 40);
     return p;
 }
 
@@ -215,7 +216,7 @@ static lv_obj_t *s_ring, *s_ring_time, *s_ring_sub;
 static bool s_ring_shown;
 
 /* The repeat rule in the user's words, for the "每天 · 闹钟响了" line. */
-static const char *ring_days_cn(int days)
+const char *muse_alarm_ui_days_cn(int days)
 {
     switch (days) {
         case 0x00:
@@ -337,12 +338,20 @@ static void build_ring(void)
 
 static void refresh_ring(void)
 {
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%02d:%02d", muse_settings_alarm_hour(), muse_settings_alarm_min());
-    lv_label_set_text(s_ring_time, buf);
-    char sub[48];
-    snprintf(sub, sizeof(sub), "%s · 闹钟响了", ring_days_cn(muse_settings_alarm_days()));
-    lv_label_set_text(s_ring_sub, sub);
+    if (muse_input_countdown_ringing()) {
+        /* The countdown rings through the alarm's own overlay, told
+         * apart by the time and the line under it: the countdown has
+         * no set time and no repeat rule to show. */
+        lv_label_set_text(s_ring_time, "00:00");
+        lv_label_set_text(s_ring_sub, "倒计时到了");
+    } else {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%02d:%02d", muse_settings_alarm_hour(), muse_settings_alarm_min());
+        lv_label_set_text(s_ring_time, buf);
+        char sub[48];
+        snprintf(sub, sizeof(sub), "%s · 闹钟响了", muse_alarm_ui_days_cn(muse_settings_alarm_days()));
+        lv_label_set_text(s_ring_sub, sub);
+    }
     /* A new ring starts with the default hint line, whatever the last ring
      * left behind. */
     if (s_ring_hint) {

@@ -41,6 +41,7 @@
 #include "muse_board.h"
 #include "muse_chat.h"
 #include "muse_console.h"
+#include "muse_countdown.h"
 #include "muse_rtc.h"
 #include "muse_link.h"
 #include "muse_tts.h"
@@ -239,6 +240,13 @@ static void set_asleep(bool asleep, const char *why)
  * awake (alarm_poll() compares the clock). One ring, then the next day's arm:
  * re-arming lives only here, which is what keeps a fired alarm from ringing
  * twice.
+ *
+ * The countdown (Clock page) shares the chip's one alarm register: the slot
+ * always holds the earlier of the alarm's target and the countdown's, so a
+ * countdown never loses the alarm and an alarm never loses a countdown
+ * (rtc_slot_sync() below, and the pick rule in muse_countdown_slot_pick()).
+ * A tie arms the alarm; the countdown stays pending and rings right after
+ * the alarm ring ends.
  */
 #define ALARM_RING_US (30LL * 1000 * 1000)   /* 30 s, then it gives up (v1) */
 #define ALARM_SFX_US ((int64_t)MUSE_ALARM_RING_MS * 1000)   /* one ring-tone repeat per interval */
@@ -257,6 +265,15 @@ static int64_t s_alarm_sfx_us;
 static int64_t s_alarm_quiet_us;   /* talk edges ignored until this moment */
 static int64_t s_alarm_check_us;   /* last time the chip's flag was read */
 static time_t s_alarm_target;   /* local epoch the current arm is for; 0 unknown */
+/* The countdown (Clock page) shares the chip's one alarm register with the
+ * daily alarm: rtc_slot_sync() arms whichever target is earlier.
+ * s_alarm_weekly remembers whether this alarm arm goes through the weekday
+ * comparison, so the sync can re-arm it exactly; s_ring_is_countdown
+ * remembers which one is ringing, so the stop path knows whether to
+ * re-arm the alarm or just clear the countdown. */
+static muse_countdown_t s_countdown;
+static bool s_alarm_weekly;
+static bool s_ring_is_countdown;
 /* Local date of the last ring (F-A1): alarm_start() stamps it, alarm_arm_next()
  * skips it, so an SNTP jump back over a ring that already fired does not ring
  * the same day twice. Memory only: a reboot loses it (plan §1.5). -1 = no ring
@@ -281,6 +298,56 @@ static bool s_talk_down_seen;
 #define ALARM_DAYS_DAILY 0x7F
 
 static const char *const WEEKDAY_NAMES[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+
+/* Arm the RTC chip's one alarm register with the earlier of the two
+ * targets: the daily alarm's (s_alarm_target, when the alarm is on)
+ * and the countdown's (muse_countdown_target(), when one is running).
+ * A tie arms the alarm -- alarm_poll() prefers it too, so the countdown
+ * stays pending and rings right after the alarm ring ends instead of
+ * the alarm being skipped for the day. While a ring is in progress the
+ * slot is left alone: the ring's own stop re-arms. Without a chip or a
+ * time there is nothing to arm. */
+static void rtc_slot_sync(void)
+{
+    if (s_alarm_ringing) {
+        return;   /* the ring's own stop re-arms */
+    }
+    if (!muse_rtc_present()) {
+        return;
+    }
+    time_t now;
+    if (!muse_rtc_now(&now)) {
+        return;
+    }
+    const time_t al = muse_settings_alarm_on() ? s_alarm_target : 0;
+    const time_t cd = muse_countdown_target(&s_countdown);
+    uint32_t secs = 0;
+    const muse_slot_pick_t pick = muse_countdown_slot_pick(al, cd, now, &secs);
+    if (pick == MUSE_SLOT_NONE) {
+        (void)muse_rtc_disarm();
+        return;
+    }
+    esp_err_t err;
+    if (pick == MUSE_SLOT_ALARM && s_alarm_weekly) {
+        err = muse_rtc_arm_wakeup_weekly(secs);
+    } else {
+        err = muse_rtc_arm_wakeup_in(secs);
+    }
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "rtc slot: %s armed in %u s",
+                 pick == MUSE_SLOT_ALARM ? "alarm" : "countdown", (unsigned)secs);
+        return;
+    }
+    ESP_LOGW(TAG, "rtc slot: %s not armed: %s",
+             pick == MUSE_SLOT_ALARM ? "alarm" : "countdown", esp_err_to_name(err));
+    if (pick == MUSE_SLOT_ALARM) {
+        /* The alarm cannot arm (a chip error, or a weekly arm the chip
+         * refused): drop its target so the next sync can still give the
+         * slot to the countdown instead of retrying a dead arm. */
+        s_alarm_target = 0;
+        rtc_slot_sync();
+    }
+}
 
 static void alarm_arm_next(void)
 {
@@ -339,6 +406,9 @@ static void alarm_arm_next(void)
     if (target == 0) {
         s_alarm_target = 0;
         ESP_LOGW(TAG, "alarm %02d:%02d: no day of the mask within a week", h, m);
+        /* No alarm to arm, but the countdown may be pending: the slot
+         * sync decides from scratch. */
+        rtc_slot_sync();
         return;
     }
     long secs = (long)(target - now);
@@ -349,25 +419,21 @@ static void alarm_arm_next(void)
      * away arms exactly and the device stays asleep until that day. The same
      * call covers the corner where tomorrow is a full 86400 s away, which the
      * daily form refuses. */
-    const bool weekly = filter || secs > 86399;
-    esp_err_t err = weekly ? muse_rtc_arm_wakeup_weekly((uint32_t)secs)
-                           : muse_rtc_arm_wakeup_in((uint32_t)secs);
-    if (err == ESP_OK) {
-        s_alarm_target = target;
-        struct tm tt;
-        localtime_r(&target, &tt);
-        ESP_LOGI(TAG, "alarm %02d:%02d armed in %ld s (%s)", h, m, secs,
-                 days == 0 ? "once" : filter ? WEEKDAY_NAMES[tt.tm_wday] : "every day");
+    s_alarm_weekly = filter || secs > 86399;
+    s_alarm_target = target;
+    struct tm tt;
+    localtime_r(&target, &tt);
+    ESP_LOGI(TAG, "alarm %02d:%02d next in %ld s (%s)", h, m, secs,
+             days == 0 ? "once" : filter ? WEEKDAY_NAMES[tt.tm_wday] : "every day");
 #if CONFIG_MUSE_TELEMETRY
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%02d:%02d in %lds mask=0x%02x %s", h, m, secs,
-                 (unsigned)days, WEEKDAY_NAMES[tt.tm_wday]);
-        muse_telemetry_event("alarm.arm", detail);
+    char detail[64];
+    snprintf(detail, sizeof(detail), "%02d:%02d in %lds mask=0x%02x %s", h, m, secs,
+             (unsigned)days, WEEKDAY_NAMES[tt.tm_wday]);
+    muse_telemetry_event("alarm.arm", detail);
 #endif
-    } else {
-        s_alarm_target = 0;
-        ESP_LOGW(TAG, "alarm %02d:%02d not armed: %s", h, m, esp_err_to_name(err));
-    }
+    /* The target is recorded; the chip is armed by the slot sync, which
+     * may give the slot to an earlier countdown instead. */
+    rtc_slot_sync();
 }
 
 /* Settings changed, or boot: on arms the next occurrence, off leaves no wake
@@ -380,12 +446,19 @@ void muse_input_alarm_sync(void)
     if (muse_settings_alarm_on()) {
         alarm_arm_next();
     } else {
+        /* Off leaves no alarm wake source -- but the countdown may
+         * still hold the slot, so disarming outright would kill it. */
         s_alarm_target = 0;
-        (void)muse_rtc_disarm();
+        rtc_slot_sync();
     }
 }
 
-static void alarm_start(const char *why)
+/* A ring starts: the alarm's, or the countdown's (is_countdown). The two
+ * share the overlay, the Stop button, the 30 s give-up and the B tone;
+ * only the caption, the telemetry and the F-A1 stamp differ. The
+ * countdown never stamps the last-ring date: stamping it would make
+ * alarm_arm_next() skip today's alarm after a countdown rang. */
+static void alarm_start_kind(const char *why, bool is_countdown)
 {
     if (s_alarm_ringing) {
         return;
@@ -393,6 +466,7 @@ static void alarm_start(const char *why)
     s_alarm_ring_us = esp_timer_get_time();
     s_alarm_ringing = true;
     s_alarm_sfx_us = s_alarm_ring_us;
+    s_ring_is_countdown = is_countdown;
     /* Baseline for the ring's key path: whatever is already pressed when the
      * ring starts (the panel wake-up phantom) is not a new press, so it cannot
      * stop the ring later on. */
@@ -410,7 +484,7 @@ static void alarm_start(const char *why)
      * real ring, and stamping it swallowed the day's real alarm.
      * Memory only: a reboot loses it (plan §1.5). If the clock cannot be
      * read the stamp is left alone and the arm behaves as before. */
-    if (why == NULL || strcmp(why, "console") != 0) {
+    if (!is_countdown && (why == NULL || strcmp(why, "console") != 0)) {
         time_t now;
         if (muse_rtc_now(&now)) {
             struct tm lt;
@@ -421,14 +495,23 @@ static void alarm_start(const char *why)
             s_alarm_last_rung_m = muse_settings_alarm_min();
         }
     }
-    ESP_LOGI(TAG, "alarm ringing (%s)", why);
+    ESP_LOGI(TAG, "%s ringing (%s)", is_countdown ? "countdown" : "alarm", why);
 #if CONFIG_MUSE_TELEMETRY
-    muse_telemetry_event("alarm.fire", why);
+    muse_telemetry_event(is_countdown ? "countdown.fire" : "alarm.fire", why);
 #endif
     set_asleep(false, "alarm");
     muse_state_poke();
-    muse_state_set_caption("ALARM %02d:%02d\nPRESS TO STOP", muse_settings_alarm_hour(),
-                           muse_settings_alarm_min());
+    if (is_countdown) {
+        muse_state_set_caption("COUNTDOWN DONE\nPRESS TO STOP");
+    } else {
+        muse_state_set_caption("ALARM %02d:%02d\nPRESS TO STOP", muse_settings_alarm_hour(),
+                               muse_settings_alarm_min());
+    }
+}
+
+static void alarm_start(const char *why)
+{
+    alarm_start_kind(why, false);
 }
 
 /* Any key, or the minute is up. §3.5: re-set for the same time tomorrow. */
@@ -437,13 +520,24 @@ static void alarm_stop(const char *why)
     if (!s_alarm_ringing) {
         return;
     }
+    const bool was_countdown = s_ring_is_countdown;
     s_alarm_ringing = false;
+    s_ring_is_countdown = false;
     s_alarm_quiet_us = esp_timer_get_time() + ALARM_QUIET_US;
-    ESP_LOGI(TAG, "alarm stopped (%s)", why);
+    ESP_LOGI(TAG, "%s stopped (%s)", was_countdown ? "countdown" : "alarm", why);
 #if CONFIG_MUSE_TELEMETRY
-    muse_telemetry_event("alarm.stop", why);
+    muse_telemetry_event(was_countdown ? "countdown.stop" : "alarm.stop", why);
 #endif
-    muse_state_set_caption("ALARM OFF");
+    muse_state_set_caption(was_countdown ? "COUNTDOWN DONE" : "ALARM OFF");
+    if (was_countdown) {
+        /* One-shot: the countdown never re-arms. The ring is done, so
+         * the slot is free for the alarm again -- and the alarm must
+         * not be pushed to tomorrow: alarm_arm_next() would skip
+         * today's time as already past, so only the slot sync runs. */
+        muse_countdown_ring_done(&s_countdown);
+        rtc_slot_sync();
+        return;
+    }
     if (muse_settings_alarm_days() == 0) {
         /* A once-only alarm is exactly that: the ring is the whole of it, so
          * turn it off instead of arming the same time again
@@ -452,8 +546,15 @@ static void alarm_stop(const char *why)
         s_alarm_target = 0;
         muse_settings_set_alarm_on(false);
         ESP_LOGI(TAG, "once alarm finished: turned off");
-    } else {
+    } else if (muse_settings_alarm_on()) {
+        /* Still on: the next occurrence. The on-check is new: the old
+         * code re-armed even when the user had switched the alarm off
+         * mid-ring, so the next morning rang anyway. */
         alarm_arm_next();
+    } else {
+        /* Switched off mid-ring: no alarm to arm, but the countdown
+         * may be pending. */
+        rtc_slot_sync();
     }
 }
 
@@ -489,12 +590,113 @@ bool muse_input_alarm_stop(void)
     return true;
 }
 
+/* ------------------------------------------------------------ the countdown */
+/* The Clock page's countdown (muse_countdown.h): the state lives here, on
+ * the input task, next to the alarm's -- it is the input task that owns
+ * the RTC chip, so the UI asks here instead of arming the chip itself.
+ * The wrappers read the time once and hand it to the pure logic; the
+ * slot sync runs after every change, so the chip always holds the
+ * earlier of the two targets. Cross-thread note: these run on the
+ * LVGL thread, while alarm_poll() and the slot sync run on the input
+ * task, sharing s_countdown. That is the same benign shape as the
+ * alarm's Stop button above: every call is one short state change,
+ * and a button press landing in the same instant as a fire only means
+ * the second call sees the new state and does nothing. */
+void muse_input_countdown_set_duration(uint32_t minutes, uint32_t seconds)
+{
+    muse_countdown_set_duration(&s_countdown, minutes, seconds);
+}
+
+uint32_t muse_input_countdown_duration_s(void)
+{
+    return muse_countdown_duration_s(&s_countdown);
+}
+
+bool muse_input_countdown_start(void)
+{
+    time_t now;
+    if (!muse_rtc_now(&now)) {
+        return false;   /* no time yet: the dial says so too */
+    }
+    if (!muse_countdown_start(&s_countdown, now)) {
+        return false;   /* a zero duration, or already running */
+    }
+    rtc_slot_sync();
+    return true;
+}
+
+bool muse_input_countdown_pause(void)
+{
+    time_t now;
+    if (!muse_rtc_now(&now)) {
+        return false;
+    }
+    const muse_countdown_state_t before = muse_countdown_state(&s_countdown);
+    (void)muse_countdown_pause(&s_countdown, now);
+    if (muse_countdown_state(&s_countdown) == before) {
+        return false;   /* not running: nothing to pause */
+    }
+    /* PAUSED takes the slot back; FIRED (a pause on the target itself)
+     * leaves it to the ring, and the sync re-arms the alarm behind it. */
+    rtc_slot_sync();
+    return true;
+}
+
+bool muse_input_countdown_resume(void)
+{
+    time_t now;
+    if (!muse_rtc_now(&now)) {
+        return false;
+    }
+    if (!muse_countdown_resume(&s_countdown, now)) {
+        return false;   /* not paused */
+    }
+    rtc_slot_sync();
+    return true;
+}
+
+void muse_input_countdown_cancel(void)
+{
+    muse_countdown_cancel(&s_countdown);
+    rtc_slot_sync();
+}
+
+uint32_t muse_input_countdown_remaining(void)
+{
+    time_t now;
+    if (!muse_rtc_now(&now)) {
+        /* No time: the run page cannot be open anyway, but the caller
+         * still gets the duration rather than a bare 0. */
+        return muse_countdown_duration_s(&s_countdown);
+    }
+    return muse_countdown_remaining(&s_countdown, now);
+}
+
+muse_countdown_state_t muse_input_countdown_state(void)
+{
+    return muse_countdown_state(&s_countdown);
+}
+
+bool muse_input_countdown_ringing(void)
+{
+    return s_alarm_ringing && s_ring_is_countdown;
+}
+
 /* Every poll: start the ring when the chip's flag says it fired or the clock
  * reached the arm; repeat the ring tone on a timer while ringing; give up after 30 s. */
 static void alarm_poll(void)
 {
     if (!s_alarm_ringing) {
-        if (!muse_settings_alarm_on()) {
+        /* The chip's flag is shared with the countdown: a fire is the
+         * alarm's when the alarm is on and its target passed (or the
+         * flag fired with no countdown running), the countdown's when
+         * its own target passed. The alarm wins a tie, and a countdown
+         * still pending after an alarm ring fires right after it ends:
+         * the stop re-arms it, and the clock check catches a target
+         * that passed during the ring. */
+        const bool have_alarm = muse_settings_alarm_on();
+        const bool have_cd = muse_countdown_target(&s_countdown) != 0;
+        if (!have_alarm && !have_cd) {
             return;
         }
         /* The flag lives in the chip, so reading it costs an I2C transaction:
@@ -506,13 +708,18 @@ static void alarm_poll(void)
         }
         s_alarm_check_us = now_us;
         const bool chip = muse_rtc_alarm_pending();
-        bool clock = false;
-        if (!chip && s_alarm_target) {
-            time_t now;
-            clock = muse_rtc_now(&now) && now >= s_alarm_target;
-        }
-        if (chip || clock) {
+        time_t now = 0;
+        const bool have_now = muse_rtc_now(&now);
+        const bool alarm_due =
+            have_alarm &&
+            ((s_alarm_target && have_now && now >= s_alarm_target) ||
+             (chip && !have_cd));
+        if (alarm_due) {
             alarm_start(chip ? "rtc" : "clock");
+            return;
+        }
+        if (muse_countdown_fire(&s_countdown, have_now ? now : 0)) {
+            alarm_start_kind("rtc", true);
         }
         return;
     }
@@ -1914,6 +2121,9 @@ void muse_input_set_console_hook(bool (*hook)(const char *line))
 esp_err_t muse_input_start(QueueHandle_t queue)
 {
     s_queue = queue;
+    /* Zeroed memory would leave the duration at 0, and Start on a zero
+     * duration does nothing: initialise it to the 05:00 default. */
+    muse_countdown_init(&s_countdown);
     if (xTaskCreate(input_task, "muse_input", 4096, NULL, 6, &s_input) != pdPASS) {
         return ESP_FAIL;
     }
