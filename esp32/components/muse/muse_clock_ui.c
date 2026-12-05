@@ -268,6 +268,12 @@ static void back_to_home(void)
  * back_to_home). */
 static void on_page_gesture(lv_event_t *e)
 {
+    /* The countdown's wheel page scrolls vertically; a gesture raised while
+     * sliding a wheel must not leave the page (user, 2026-12-05: scrolling
+     * the wheels jumped back to the grid). */
+    if (lv_event_get_current_target(e) == s_cd_set) {
+        return;
+    }
     const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
     if (dir == LV_DIR_RIGHT) {
         lv_event_cb_t cb = (lv_event_cb_t)lv_event_get_user_data(e);
@@ -987,6 +993,7 @@ static void sw_refresh_buttons(void)
         lv_obj_set_style_text_color(s_sw_start_lbl,
                                     lv_color_hex(MUSE_THEME_DIM), 0);
         clock_button_look(s_sw_pause_btn, MUSE_THEME_CARD);
+        set_text_if_changed(s_sw_pause_lbl, "暂停");
         lv_obj_set_style_text_color(s_sw_pause_lbl,
                                     lv_color_hex(MUSE_THEME_TEXT), 0);
     } else if (st == MUSE_STOPWATCH_PAUSED) {
@@ -994,15 +1001,19 @@ static void sw_refresh_buttons(void)
         set_text_if_changed(s_sw_start_lbl, "继续");
         lv_obj_set_style_text_color(s_sw_start_lbl,
                                     lv_color_hex(0x000000), 0);
+        /* Paused: the second button is Reset -- leave and come back, the
+         * page's own reset rule (user, 2026-12-05). */
         clock_button_look(s_sw_pause_btn, MUSE_THEME_CARD);
+        set_text_if_changed(s_sw_pause_lbl, "复位");
         lv_obj_set_style_text_color(s_sw_pause_lbl,
-                                    lv_color_hex(MUSE_THEME_DIM), 0);
+                                    lv_color_hex(MUSE_THEME_TEXT), 0);
     } else {
         clock_button_look(s_sw_start_btn, MUSE_THEME_OK);
         set_text_if_changed(s_sw_start_lbl, "开始");
         lv_obj_set_style_text_color(s_sw_start_lbl,
                                     lv_color_hex(0x000000), 0);
         clock_button_look(s_sw_pause_btn, MUSE_THEME_CARD);
+        set_text_if_changed(s_sw_pause_lbl, "暂停");
         lv_obj_set_style_text_color(s_sw_pause_lbl,
                                     lv_color_hex(MUSE_THEME_DIM), 0);
     }
@@ -1049,6 +1060,13 @@ static void on_sw_start(lv_event_t *e)
 static void on_sw_pause(lv_event_t *e)
 {
     (void)e;
+    if (muse_stopwatch_state(&s_sw) == MUSE_STOPWATCH_PAUSED) {
+        /* Reset: leave the page and come back -- the build calls enter(),
+         * which zeroes the watch (user, 2026-12-05). */
+        back_to_home();
+        open_stopwatch();
+        return;
+    }
     muse_stopwatch_pause(&s_sw, esp_timer_get_time());
     sw_refresh_buttons();
     sw_refresh_time();

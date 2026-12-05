@@ -175,7 +175,7 @@ lv_obj_t *muse_alarm_ui_build_time_page(lv_obj_t *tile, lv_event_cb_t back_cb)
     lv_obj_remove_flag(p, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(p, on_page_gesture, LV_EVENT_GESTURE, NULL);
 
-    muse_page_title(p, "Set time", compact ? 12 : 44);
+    muse_page_title(p, "设置闹钟", compact ? 12 : 44);
     lv_obj_t *b = muse_back_button(p, on_page_back);
     if (compact) {
         lv_obj_set_size(b, 44, 44);
@@ -193,21 +193,10 @@ lv_obj_t *muse_alarm_ui_build_time_page(lv_obj_t *tile, lv_event_cb_t back_cb)
     lv_label_set_text(colon, ":");
     lv_obj_align(colon, LV_ALIGN_TOP_MID, 0, muse_board->height / 2 - 14);
 
-    lv_obj_t *h = lv_label_create(p);
-    lv_obj_set_style_text_font(h, muse_font_cjk(), 0);
-    lv_obj_set_style_text_color(h, lv_color_hex(MUSE_THEME_DIM), 0);
-    lv_label_set_text(h, "时");
-    lv_obj_align(h, LV_ALIGN_TOP_MID, -dx, muse_board->height / 2 + MUSE_ALARM_UI_ROLLER_H / 2 + 8);
-    lv_obj_t *m = lv_label_create(p);
-    lv_obj_set_style_text_font(m, muse_font_cjk(), 0);
-    lv_obj_set_style_text_color(m, lv_color_hex(MUSE_THEME_DIM), 0);
-    lv_label_set_text(m, "分");
-    lv_obj_align(m, LV_ALIGN_TOP_MID, dx, muse_board->height / 2 + MUSE_ALARM_UI_ROLLER_H / 2 + 8);
-
     lv_obj_t *hint = lv_label_create(p);
     lv_obj_set_style_text_font(hint, muse_font_cjk(), 0);
     lv_obj_set_style_text_color(hint, lv_color_hex(MUSE_THEME_DIM), 0);
-    lv_label_set_text(hint, "Swipe to pick · saved on exit");
+    lv_label_set_text(hint, "滑动选择，离页保存");
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, muse_board->height / 2 + MUSE_ALARM_UI_ROLLER_H / 2 + 40);
     return p;
 }
