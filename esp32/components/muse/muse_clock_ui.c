@@ -203,7 +203,9 @@ static lv_obj_t *s_current;      /* the page currently shown */
 static lv_obj_t *s_dial;         /* the analogue dial page */
 static lv_obj_t *s_alarm;        /* the alarm page */
 static lv_obj_t *s_alarm_time;   /* the alarm roller picker */
-static lv_obj_t *s_cd_set;       /* the countdown roller page */
+static lv_obj_t *s_cd_set;       /* the countdown page (its own 48 px time) */
+static lv_obj_t *s_cd_wheels;    /* the countdown wheel page (third level) */
+static lv_obj_t *s_cd_big;       /* the 48 px duration on the countdown page */
 static lv_obj_t *s_cd_run;       /* the countdown run page */
 static lv_obj_t *s_stopwatch;    /* the stopwatch page */
 static lv_obj_t *s_cd_min_roller; /* the countdown's minute wheel */
@@ -250,6 +252,8 @@ static void back_to_home(void)
         s_alarm_time = NULL;
     } else if (page == s_cd_set) {
         s_cd_set = NULL;
+    } else if (page == s_cd_wheels) {
+        s_cd_wheels = NULL;
         /* The rollers go with the page: clear them, or a later save
          * would write through freed objects. */
         s_cd_min_roller = NULL;
@@ -271,7 +275,7 @@ static void on_page_gesture(lv_event_t *e)
     /* The countdown's wheel page scrolls vertically; a gesture raised while
      * sliding a wheel must not leave the page (user, 2026-12-05: scrolling
      * the wheels jumped back to the grid). */
-    if (lv_event_get_current_target(e) == s_cd_set) {
+    if (lv_event_get_current_target(e) == s_cd_wheels) {
         return;
     }
     const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
@@ -354,6 +358,8 @@ static lv_obj_t *clock_page_bare(lv_obj_t *parent, lv_event_cb_t back_cb)
 static void open_dial(void);
 static void open_alarm(void);
 static void open_cd_set(void);
+static void open_cd_wheels(void);
+static void on_cd_open_wheels(lv_event_t *e);
 static void open_cd_run(void);
 static void open_stopwatch(void);
 static void on_picker_back(lv_event_t *e);
@@ -409,6 +415,8 @@ lv_obj_t *muse_clock_ui_build(lv_obj_t *tile, lv_event_cb_t home_back_cb)
     s_alarm = NULL;
     s_alarm_time = NULL;
     s_cd_set = NULL;
+    s_cd_wheels = NULL;
+    s_cd_big = NULL;
     s_cd_run = NULL;
     s_stopwatch = NULL;
     s_cd_min_roller = NULL;
@@ -807,6 +815,19 @@ static void cd_set_save(void)
         (uint32_t)lv_roller_get_selected(s_cd_sec_roller));
 }
 
+/* The countdown page's big time: the duration that will run (05:00 on the
+ * first open). */
+static void cd_big_refresh(void)
+{
+    if (s_cd_set == NULL) {
+        return;
+    }
+    char buf[8];
+    muse_countdown_format_mmss(muse_input_countdown_duration_s(), buf,
+                               sizeof(buf));
+    set_text_if_changed(s_cd_big, buf);
+}
+
 static void on_cd_set_back(lv_event_t *e)
 {
     (void)e;
@@ -815,32 +836,29 @@ static void on_cd_set_back(lv_event_t *e)
     back_to_home();
 }
 
+static void on_cd_open_wheels(lv_event_t *e)
+{
+    (void)e;
+    open_cd_wheels();
+}
+
+/* Second level (2026-12-05, the alarm page's shape): the duration in 48 px
+ * that opens the wheels when tapped, Start and Reset below it. The wheels
+ * live one level down so sliding them can never be taken for a swipe back. */
 static void open_cd_set(void)
 {
     if (s_cd_set == NULL) {
-        const uint32_t dur = muse_input_countdown_duration_s();
         s_cd_set = clock_page(s_clock, "倒计时", on_cd_set_back);
-        /* Two rollers, the alarm time page's own helper: minutes 00-99 on
-         * the left, seconds 00-59 on the right. Pushed down (2026-12-05)
-         * so neither wheel sits under the back arrow, and the 分/秒 hints
-         * are gone -- the 00-99 / 00-59 wheels read as minutes and seconds
-         * on their own. */
-        const int roller_w = clock_w() < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL
-                                             : MUSE_ALARM_UI_ROLLER_W;
-        const int dx = roller_w / 2 + 8;
-        const int wheel_h = 110;
-        const int wheel_top = 84;
-        s_cd_min_roller = muse_alarm_ui_make_roller_at(s_cd_set, -dx, dur / 60,
-                                                       100, wheel_h, wheel_top);
-        s_cd_sec_roller = muse_alarm_ui_make_roller_at(s_cd_set, dx, dur % 60,
-                                                       60, wheel_h, wheel_top);
-        lv_obj_t *colon = lv_label_create(s_cd_set);
-        lv_obj_set_style_text_font(colon, &lv_font_montserrat_28, 0);
-        lv_obj_set_style_text_color(colon, lv_color_hex(MUSE_THEME_TEXT), 0);
-        lv_label_set_text(colon, ":");
-        lv_obj_align(colon, LV_ALIGN_TOP_MID, 0, wheel_top + wheel_h / 2 - 18);
-        /* Start and Reset, one row (2026-12-05). Reset puts the wheels back
-         * on the 5:00 default without starting anything. */
+        s_cd_big = lv_label_create(s_cd_set);
+        lv_obj_set_style_text_font(s_cd_big, &muse_font_clock_48, 0);
+        lv_obj_set_style_text_color(s_cd_big, lv_color_hex(MUSE_THEME_TEXT),
+                                    0);
+        lv_label_set_text(s_cd_big, "05:00");
+        lv_obj_align(s_cd_big, LV_ALIGN_TOP_MID, 0, 84);
+        lv_obj_add_flag(s_cd_big, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(s_cd_big, 16);
+        lv_obj_add_event_cb(s_cd_big, on_cd_open_wheels, LV_EVENT_CLICKED,
+                            NULL);
         clock_button(s_cd_set, clock_cx() - 145, 214, 140, 54,
                      MUSE_THEME_OK, "开始", 0x000000, on_cd_start, NULL);
         clock_button(s_cd_set, clock_cx() + 5, 214, 140, 54,
@@ -849,11 +867,55 @@ static void open_cd_set(void)
         lv_obj_t *hint = lv_label_create(s_cd_set);
         lv_obj_set_style_text_font(hint, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(hint, lv_color_hex(MUSE_THEME_DIM), 0);
-        lv_label_set_text(hint, "滑动选时长，点开始计时");
-        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 286);
+        lv_label_set_text(hint, "点时间设置时长，点开始计时");
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 292);
     }
     page_bubble(s_cd_set);
     show_clock(s_cd_set);
+    cd_big_refresh();
+}
+
+/* Third level: the two wheels, the alarm picker's own look. Leaving saves
+ * (the mockup's "saved on exit"), and the page cannot be swiped away. */
+static void on_cd_wheels_back(lv_event_t *e)
+{
+    (void)e;
+    cd_set_save();
+    lv_obj_t *page = s_cd_wheels;
+    s_cd_wheels = NULL;
+    s_cd_min_roller = NULL;
+    s_cd_sec_roller = NULL;
+    show_clock(s_cd_set);
+    cd_big_refresh();
+    lv_obj_delete_async(page);
+}
+
+static void open_cd_wheels(void)
+{
+    if (s_cd_wheels == NULL) {
+        const uint32_t dur = muse_input_countdown_duration_s();
+        s_cd_wheels = clock_page(s_clock, "设置倒计时", on_cd_wheels_back);
+        const int roller_w = clock_w() < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL
+                                             : MUSE_ALARM_UI_ROLLER_W;
+        const int dx = roller_w / 2 + 17;
+        s_cd_min_roller = muse_alarm_ui_make_roller(s_cd_wheels, -dx,
+                                                    dur / 60, 100);
+        s_cd_sec_roller = muse_alarm_ui_make_roller(s_cd_wheels, dx, dur % 60,
+                                                    60);
+        lv_obj_t *colon = lv_label_create(s_cd_wheels);
+        lv_obj_set_style_text_font(colon, &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_color(colon, lv_color_hex(MUSE_THEME_TEXT), 0);
+        lv_label_set_text(colon, ":");
+        lv_obj_align(colon, LV_ALIGN_TOP_MID, 0, clock_cy() - 14);
+        lv_obj_t *hint = lv_label_create(s_cd_wheels);
+        lv_obj_set_style_text_font(hint, muse_font_cjk(), 0);
+        lv_obj_set_style_text_color(hint, lv_color_hex(MUSE_THEME_DIM), 0);
+        lv_label_set_text(hint, "滑动选择，离页保存");
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0,
+                     clock_cy() + MUSE_ALARM_UI_ROLLER_H / 2 + 40);
+    }
+    page_bubble(s_cd_wheels);
+    show_clock(s_cd_wheels);
 }
 
 /* Reset = the mockup's first-open value (05:00), saved as the duration so
@@ -871,6 +933,7 @@ static void on_cd_reset(lv_event_t *e)
         lv_roller_set_selected(s_cd_sec_roller, (uint16_t)(def % 60),
                                LV_ANIM_OFF);
     }
+    cd_big_refresh();
 }
 
 static void on_cd_start(lv_event_t *e)
@@ -1148,6 +1211,9 @@ void muse_clock_ui_tick(void)
     }
     if (s_current == s_dial) {
         dial_refresh();
+    } else if (s_current == s_cd_set) {
+        /* The duration may have changed on the wheel page below. */
+        cd_big_refresh();
     } else if (s_current == s_alarm) {
         alarm_refresh();
     } else if (s_current == s_cd_run) {
