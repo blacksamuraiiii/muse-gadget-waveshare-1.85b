@@ -296,6 +296,14 @@ static void add_back_gesture(lv_obj_t *page, lv_event_cb_t back_cb)
 /* A long press anywhere on a page = back (the pages carry no arrow). */
 static void on_page_long_press(lv_event_t *e)
 {
+    /* A wheel page must not be left by a long press: a wheel that reached
+     * its end keeps the finger down and still fires LONG_PRESSED, so every
+     * scroll looked like a back gesture (user, 2026-12-05: "scrolling the
+     * countdown wheels returns on its own"). Gesture recognition is off in
+     * this build, so this long press is the only non-button way out. */
+    if (lv_event_get_current_target(e) == s_cd_wheels) {
+        return;
+    }
     lv_event_cb_t cb = (lv_event_cb_t)lv_event_get_user_data(e);
     if (cb != NULL) {
         cb(e);
@@ -885,8 +893,14 @@ static void on_cd_wheels_back(lv_event_t *e)
     s_cd_wheels = NULL;
     s_cd_min_roller = NULL;
     s_cd_sec_roller = NULL;
-    show_clock(s_cd_set);
-    cd_big_refresh();
+    if (s_cd_set != NULL) {
+        show_clock(s_cd_set);
+        cd_big_refresh();
+    } else {
+        /* The second level was already dropped (e.g. the home key ran
+         * first): go home instead of showing a freed page. */
+        back_to_home();
+    }
     lv_obj_delete_async(page);
 }
 
