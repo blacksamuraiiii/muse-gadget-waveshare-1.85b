@@ -854,7 +854,7 @@ static void open_cd_set(void)
         lv_obj_set_style_text_color(s_cd_big, lv_color_hex(MUSE_THEME_TEXT),
                                     0);
         lv_label_set_text(s_cd_big, "05:00");
-        lv_obj_align(s_cd_big, LV_ALIGN_TOP_MID, 0, 84);
+        lv_obj_align(s_cd_big, LV_ALIGN_TOP_MID, 0, 130);
         lv_obj_add_flag(s_cd_big, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_ext_click_area(s_cd_big, 16);
         lv_obj_add_event_cb(s_cd_big, on_cd_open_wheels, LV_EVENT_CLICKED,
@@ -1012,12 +1012,12 @@ static void open_cd_run(void)
         lv_obj_set_style_text_color(s_cd_run_time,
                                     lv_color_hex(MUSE_THEME_TEXT), 0);
         lv_label_set_text(s_cd_run_time, "");
-        lv_obj_align(s_cd_run_time, LV_ALIGN_TOP_MID, 0, 106);
+        lv_obj_align(s_cd_run_time, LV_ALIGN_TOP_MID, 0, 130);
         lv_obj_t *sub = lv_label_create(s_cd_run);
         lv_obj_set_style_text_font(sub, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(sub, lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(sub, "到时响铃");
-        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 168);
+        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 288);
         clock_button(s_cd_run, clock_cx() - 145, 214, 140, 54,
                      MUSE_THEME_CARD, "暂停", MUSE_THEME_TEXT, on_cd_pause,
                      &s_cd_pause_lbl);
@@ -1157,7 +1157,7 @@ static void open_stopwatch(void)
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END,
                               LV_FLEX_ALIGN_CENTER);
-        lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 106);
+        lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 130);
         lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
         s_sw_big = lv_label_create(row);
         lv_obj_set_style_text_font(s_sw_big, &muse_font_clock_48, 0);
@@ -1174,7 +1174,7 @@ static void open_stopwatch(void)
         lv_obj_set_style_text_font(sub, muse_font_cjk(), 0);
         lv_obj_set_style_text_color(sub, lv_color_hex(MUSE_THEME_DIM), 0);
         lv_label_set_text(sub, "计时从 RTC 走，熄屏也不停");
-        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 168);
+        lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 288);
         s_sw_start_btn = clock_button(s_stopwatch, clock_cx() - 145, 214, 140,
                                       54, MUSE_THEME_OK, "开始", 0x000000,
                                       on_sw_start, &s_sw_start_lbl);
