@@ -132,6 +132,14 @@ static void set_asleep(bool asleep, const char *why);
 
 static bool update_power(void);
 
+/* The countdown's NVS record (2026-12-06, review M-1): persist() writes
+ * the record for the countdown's current state, restore_from_nvs()
+ * rebuilds it at boot. Defined with the countdown wrappers below;
+ * alarm_stop() (above them) clears the record when a countdown ring
+ * ends, so both need the declaration here. */
+static void countdown_persist(time_t now);
+static void countdown_restore_from_nvs(void);
+
 /* A hand on the glass pulls the touch controller's INT to the level light sleep
  * waits on, and it stays there until the controller is read - which, with the
  * screen dark on battery, nothing does: the display is paused, and with it the
@@ -437,6 +445,32 @@ static void alarm_arm_next(void)
     rtc_slot_sync();
 }
 
+/* Today's occurrence of the daily alarm, or 0 when the repeat mask
+ * does not name today. The boot uses it to tell a deep-sleep wake
+ * caused by the alarm from one caused by the countdown: the chip's
+ * AF flag only says the slot fired, not which target held it. A
+ * once alarm (days == 0) names every day -- while it is still on it
+ * has not rung yet, so today's time is the one the chip was armed
+ * for. Unlike alarm_arm_next() this does not skip a time already
+ * past: at boot the alarm is due exactly when today's time already
+ * passed. */
+static time_t alarm_today_target(time_t now)
+{
+    const uint8_t days = (uint8_t)muse_settings_alarm_days();
+    struct tm at;
+    localtime_r(&now, &at);
+    if (days != 0 && days != ALARM_DAYS_DAILY &&
+        !(days & (1u << at.tm_wday))) {
+        return 0;
+    }
+    struct tm cand = at;
+    cand.tm_hour = muse_settings_alarm_hour();
+    cand.tm_min = muse_settings_alarm_min();
+    cand.tm_sec = 0;
+    cand.tm_isdst = -1;
+    return mktime(&cand);
+}
+
 /* Settings changed, or boot: on arms the next occurrence, off leaves no wake
  * source at all - and clears AF, or a stale flag would hold INT low. */
 void muse_input_alarm_sync(void)
@@ -539,8 +573,11 @@ static void alarm_stop(const char *why)
         /* One-shot: the countdown never re-arms. The ring is done, so
          * the slot is free for the alarm again -- and the alarm must
          * not be pushed to tomorrow: alarm_arm_next() would skip
-         * today's time as already past, so only the slot sync runs. */
+         * today's time as already past, so only the slot sync runs.
+         * The NVS record goes with the ring: a reboot after this
+         * must not ring the same countdown again. */
         muse_countdown_ring_done(&s_countdown);
+        countdown_persist(0);
         rtc_slot_sync();
         return;
     }
@@ -637,6 +674,72 @@ bool muse_input_alarm_stop(void)
  * alarm's Stop button above: every call is one short state change,
  * and a button press landing in the same instant as a fire only means
  * the second call sees the new state and does nothing. */
+
+/* Write the countdown's NVS record for its current state (2026-12-06,
+ * review M-1): RUNNING saves the target epoch, PAUSED saves the
+ * frozen remainder, anything else clears the record (cancelled, or
+ * the ring ended -- alarm_stop() calls this with the ring done).
+ * `now` is only read for a PAUSED remainder, and the pure
+ * remaining() ignores it there, so callers without a clock pass 0. */
+static void countdown_persist(time_t now)
+{
+    const muse_countdown_state_t st = muse_countdown_state(&s_countdown);
+    if (st == MUSE_COUNTDOWN_RUNNING) {
+        muse_settings_countdown_save(MUSE_COUNTDOWN_SAVED_RUNNING,
+                                     (int64_t)muse_countdown_target(&s_countdown),
+                                     0);
+    } else if (st == MUSE_COUNTDOWN_PAUSED) {
+        muse_settings_countdown_save(MUSE_COUNTDOWN_SAVED_PAUSED, 0,
+                                     muse_countdown_remaining(&s_countdown, now));
+    } else {
+        muse_settings_countdown_clear();
+    }
+}
+
+/* Boot: rebuild the countdown from its NVS record, if any (2026-12-06,
+ * review M-1). Only a fresh (IDLE) countdown restores -- a live one is
+ * never clobbered -- and only when the clock is known: without a time
+ * the record stays put and the next boot retries it. An invalid
+ * record is dropped so it can never arm a stale target. */
+static void countdown_restore_from_nvs(void)
+{
+    if (muse_countdown_state(&s_countdown) != MUSE_COUNTDOWN_IDLE) {
+        return;
+    }
+    uint8_t state = 0;
+    int64_t target = 0;
+    uint32_t remaining = 0;
+    if (!muse_settings_countdown_load(&state, &target, &remaining)) {
+        return;   /* no record: nothing was running */
+    }
+    time_t now;
+    if (!muse_rtc_now(&now)) {
+        ESP_LOGI(TAG, "countdown: NVS record kept, no time to restore from yet");
+        return;
+    }
+    const muse_countdown_restore_t r = muse_countdown_restore(
+        &s_countdown, state, (time_t)target, remaining, now);
+    switch (r) {
+        case MUSE_COUNTDOWN_RESTORE_RUNNING:
+            ESP_LOGI(TAG, "countdown restored: running, %u s left",
+                     (unsigned)muse_countdown_remaining(&s_countdown, now));
+            break;
+        case MUSE_COUNTDOWN_RESTORE_FIRED:
+            ESP_LOGI(TAG, "countdown restored: target already reached, will ring");
+            break;
+        case MUSE_COUNTDOWN_RESTORE_PAUSED:
+            ESP_LOGI(TAG, "countdown restored: paused, %u s left",
+                     (unsigned)muse_countdown_remaining(&s_countdown, now));
+            break;
+        case MUSE_COUNTDOWN_RESTORE_NONE:
+        default:
+            ESP_LOGW(TAG, "countdown: NVS record invalid (state=%u), dropped",
+                     (unsigned)state);
+            muse_settings_countdown_clear();
+            break;
+    }
+}
+
 void muse_input_countdown_set_duration(uint32_t minutes, uint32_t seconds)
 {
     muse_countdown_set_duration(&s_countdown, minutes, seconds);
@@ -656,6 +759,7 @@ bool muse_input_countdown_start(void)
     if (!muse_countdown_start(&s_countdown, now)) {
         return false;   /* a zero duration, or already running */
     }
+    countdown_persist(now);
     rtc_slot_sync();
     return true;
 }
@@ -667,9 +771,19 @@ bool muse_input_countdown_pause(void)
         return false;
     }
     const muse_countdown_state_t before = muse_countdown_state(&s_countdown);
+    const time_t target_before = muse_countdown_target(&s_countdown);
     (void)muse_countdown_pause(&s_countdown, now);
     if (muse_countdown_state(&s_countdown) == before) {
         return false;   /* not running: nothing to pause */
+    }
+    if (muse_countdown_state(&s_countdown) == MUSE_COUNTDOWN_FIRED) {
+        /* Paused on the target itself: the ring is owed, so the
+         * record keeps the (already past) target -- a reboot before
+         * the poll picks it up still rings it as a countdown. */
+        muse_settings_countdown_save(MUSE_COUNTDOWN_SAVED_RUNNING,
+                                     (int64_t)target_before, 0);
+    } else {
+        countdown_persist(now);
     }
     /* PAUSED takes the slot back; FIRED (a pause on the target itself)
      * leaves it to the ring, and the sync re-arms the alarm behind it. */
@@ -686,6 +800,7 @@ bool muse_input_countdown_resume(void)
     if (!muse_countdown_resume(&s_countdown, now)) {
         return false;   /* not paused */
     }
+    countdown_persist(now);
     rtc_slot_sync();
     return true;
 }
@@ -693,6 +808,7 @@ bool muse_input_countdown_resume(void)
 void muse_input_countdown_cancel(void)
 {
     muse_countdown_cancel(&s_countdown);
+    countdown_persist(0);
     rtc_slot_sync();
 }
 
@@ -1181,7 +1297,9 @@ static void input_task(void *arg)
     (void)arg;
     /* An alarm that fired while the chip was in deep sleep woke this boot, and
      * its flag is still set - nothing has cleared it. Ring first; otherwise arm
-     * the next occurrence (or leave no wake source at all). */
+     * the next occurrence (or leave no wake source at all). The flag does
+     * not say which target fired it, so the countdown is restored from
+     * NVS first and the kind is decided below (M-1, 2026-12-06). */
     ESP_LOGI(TAG, "boot: reset=%d wake=0x%" PRIx32 " alarm_pending=%d",
              (int)esp_reset_reason(), (uint32_t)esp_sleep_get_wakeup_causes(),
              (int)muse_rtc_alarm_pending());
@@ -1194,8 +1312,29 @@ static void input_task(void *arg)
         muse_telemetry_event("boot", why);
     }
 #endif
-    if (muse_settings_alarm_on() && muse_rtc_alarm_pending()) {
+    /* A countdown that was running or paused when the device powered
+     * off (deep sleep) survives in NVS: restore it before deciding
+     * what rings, so a countdown that came due while off rings as a
+     * countdown -- never as the alarm, and never silently lost
+     * (M-1, 2026-12-06). The chip's AF flag only says the slot
+     * fired, not which target held it: the alarm is due when it is
+     * on and today's occurrence already passed; the countdown is due
+     * when the restore fired it. Both due is the tie, and the alarm
+     * goes first -- the countdown stays FIRED and rings right after
+     * the alarm ring ends. */
+    countdown_restore_from_nvs();
+    time_t boot_now = 0;
+    const bool boot_have_now = muse_rtc_now(&boot_now);
+    const time_t boot_alarm_today =
+        boot_have_now ? alarm_today_target(boot_now) : 0;
+    const bool boot_alarm_due = muse_settings_alarm_on() &&
+                                muse_rtc_alarm_pending() &&
+                                boot_alarm_today != 0 &&
+                                boot_alarm_today <= boot_now;
+    if (boot_alarm_due) {
         alarm_start("boot");
+    } else if (muse_countdown_state(&s_countdown) == MUSE_COUNTDOWN_FIRED) {
+        alarm_start_kind("boot", true);
     } else {
         muse_input_alarm_sync();
     }

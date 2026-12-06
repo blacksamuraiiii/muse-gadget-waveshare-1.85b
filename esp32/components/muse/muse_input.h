@@ -99,15 +99,21 @@ bool muse_input_ui_take_back(void);
 /*
  * The countdown (Clock page) lives in the input task too, next to the
  * alarm: it is the input task that owns the RTC chip, so the UI asks
- * here instead of arming the chip itself. The state is RAM-only
- * (user decision 2026-12-02): a reboot loses a running countdown.
- * Start/Pause/Resume return false when there is nothing to do (a zero
- * duration, no time yet, or the wrong state); Cancel and the setters
- * never fail. The UI calls these from the LVGL thread while the poll
- * and the slot sync run on the input task -- the same benign shape as
- * the alarm's Stop button above: every call is one short state change,
- * and a button press landing in the same instant as a fire only means
- * the second call sees the new state and does nothing.
+ * here instead of arming the chip itself. A running or paused
+ * countdown is written to NVS (muse_settings_countdown_save,
+ * 2026-12-06, review M-1), so a reboot or a deep sleep restores it
+ * instead of losing it: the boot rebuilds it from the record, a
+ * target already reached rings as a countdown, and the record is
+ * cleared when the countdown is cancelled or its ring ends. Only
+ * the last-set duration stays RAM-only (back to 05:00 after a
+ * reboot). Start/Pause/Resume return false when there is nothing to
+ * do (a zero duration, no time yet, or the wrong state); Cancel and
+ * the setters never fail. The UI calls these from the LVGL thread
+ * while the poll and the slot sync run on the input task -- the same
+ * benign shape as the alarm's Stop button above: every call is one
+ * short state change, and a button press landing in the same instant
+ * as a fire only means the second call sees the new state and does
+ * nothing.
  */
 void muse_input_countdown_set_duration(uint32_t minutes, uint32_t seconds);
 uint32_t muse_input_countdown_duration_s(void);

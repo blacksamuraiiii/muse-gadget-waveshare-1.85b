@@ -157,6 +157,11 @@ static int muse_rtc_arm_wakeup_weekly(uint32_t secs)
 static int muse_rtc_disarm(void) { return ESP_OK; }
 static void set_asleep(bool asleep, const char *why) { (void)asleep; (void)why; }
 static void muse_state_poke(void) {}
+/* 2026-12-06 (M-2): alarm_start_kind() reads this (32524b6 added
+ * `s_ring_grace = muse_state_asleep()`). The fake says the ring
+ * began with the screen dark, which is the scenario these tests
+ * pin: the 6 s settle grace applies. */
+static bool muse_state_asleep(void) { return true; }
 static void muse_state_set_caption(const char *fmt, ...) { (void)fmt; }
 static int muse_settings_alarm_hour(void) { return fake_alarm_h; }
 static int muse_settings_alarm_min(void) { return fake_alarm_m; }
@@ -186,6 +191,7 @@ static int muse_settings_alarm_days(void) { return 0x7F; }
                          MUSE_BTN_POWER_PRESS | MUSE_BTN_SPEAKER_PRESS)
 
 static bool s_alarm_ringing;
+static bool s_ring_grace;   /* 2026-12-06 (M-2): alarm_start_kind() sets this */
 static int64_t s_alarm_ring_us;
 static int64_t s_alarm_sfx_us;
 static int64_t s_alarm_quiet_us;

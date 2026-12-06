@@ -101,6 +101,53 @@ void muse_countdown_ring_done(muse_countdown_t *cd)
     }
 }
 
+muse_countdown_restore_t muse_countdown_restore(muse_countdown_t *cd,
+                                                uint8_t saved_state,
+                                                time_t saved_target,
+                                                uint32_t saved_remaining,
+                                                time_t now)
+{
+    if (cd == NULL || cd->state != MUSE_COUNTDOWN_IDLE) {
+        return MUSE_COUNTDOWN_RESTORE_NONE;
+    }
+    if (saved_state == MUSE_COUNTDOWN_SAVED_RUNNING) {
+        /* A countdown is at most 99:59 out when it is saved, and the
+         * clock only moves forward across a reboot: a target further
+         * than a week out cannot be a real one (a clock jump back
+         * that far would have broken the alarm too). */
+        if (saved_target <= 0 ||
+            saved_target > now + (time_t)(7 * 24 * 60 * 60)) {
+            return MUSE_COUNTDOWN_RESTORE_NONE;
+        }
+        if (saved_target > now) {
+            cd->target = saved_target;
+            cd->remaining_s = 0;
+            cd->state = MUSE_COUNTDOWN_RUNNING;
+            return MUSE_COUNTDOWN_RESTORE_RUNNING;
+        }
+        /* Already reached while the device was off: the ring is owed,
+         * not lost -- the caller rings it as a countdown. */
+        cd->target = 0;
+        cd->remaining_s = 0;
+        cd->state = MUSE_COUNTDOWN_FIRED;
+        return MUSE_COUNTDOWN_RESTORE_FIRED;
+    }
+    if (saved_state == MUSE_COUNTDOWN_SAVED_PAUSED) {
+        /* A frozen remainder is a duration, so the roller's 99:59
+         * maximum is an exact bound; 0 never pauses (a pause on the
+         * target fires instead). */
+        if (saved_remaining == 0 ||
+            saved_remaining > MUSE_COUNTDOWN_MIN_MAX * 60u + MUSE_COUNTDOWN_SEC_MAX) {
+            return MUSE_COUNTDOWN_RESTORE_NONE;
+        }
+        cd->target = 0;
+        cd->remaining_s = saved_remaining;
+        cd->state = MUSE_COUNTDOWN_PAUSED;
+        return MUSE_COUNTDOWN_RESTORE_PAUSED;
+    }
+    return MUSE_COUNTDOWN_RESTORE_NONE;
+}
+
 uint32_t muse_countdown_remaining(const muse_countdown_t *cd, time_t now)
 {
     switch (cd->state) {

@@ -15,14 +15,19 @@
  * re-arms, and the roller page remembers the last duration so the
  * next run is one tap on Start.
  *
- * The state lives in RAM only, never NVS (user decision 2026-12-02):
- * a reboot loses a running countdown, the same way it loses the
- * alarm's last-ring stamp. Time is always an explicit parameter
- * (the RTC epoch the caller read), so the host test drives the whole
- * state machine with fake epochs and no clock: nothing here ticks on
- * its own, and nothing here touches the RTC chip -- the input task
- * owns the chip (muse_input.c) and asks this module for the target
- * and for the fire check.
+ * The state lives in RAM while it runs, but a running or paused
+ * countdown is also written to NVS (muse_settings_countdown_save,
+ * 2026-12-06, review M-1): a reboot or a deep sleep no longer loses
+ * it, so a countdown that comes due while the device is off rings as
+ * a countdown -- never as the alarm, and never silently lost. The
+ * record is (state, target epoch, frozen remainder); the last-set
+ * duration is still RAM-only and comes back as the 05:00 default
+ * after a reboot. Time is always an explicit parameter (the RTC
+ * epoch the caller read), so the host test drives the whole state
+ * machine with fake epochs and no clock: nothing here ticks on its
+ * own, and nothing here touches the RTC chip -- the input task owns
+ * the chip (muse_input.c) and asks this module for the target and
+ * for the fire check.
  *
  * The RTC chip has one alarm register, shared with the daily alarm:
  * muse_countdown_slot_pick() is the pure rule the input task arms by
@@ -97,6 +102,36 @@ void muse_countdown_ring_done(muse_countdown_t *cd);
  * is the frozen remainder, FIRED is 0, IDLE is the set duration (what
  * the roller page shows). */
 uint32_t muse_countdown_remaining(const muse_countdown_t *cd, time_t now);
+
+/* The NVS record (muse_settings_countdown_save/load, 2026-12-06,
+ * review M-1): what a running or paused countdown is saved as, so a
+ * reboot or a deep sleep can rebuild it. NONE means no record (the
+ * countdown was cancelled or its ring ended, and the keys are erased);
+ * it is never written. */
+#define MUSE_COUNTDOWN_SAVED_NONE 0u
+#define MUSE_COUNTDOWN_SAVED_RUNNING 1u /* + target epoch */
+#define MUSE_COUNTDOWN_SAVED_PAUSED 2u  /* + frozen remainder, seconds */
+
+/* What a boot-time restore did with the saved record. */
+typedef enum {
+    MUSE_COUNTDOWN_RESTORE_NONE = 0, /* no record, invalid, or not fresh */
+    MUSE_COUNTDOWN_RESTORE_RUNNING,  /* target in the future: re-arm it */
+    MUSE_COUNTDOWN_RESTORE_FIRED,    /* target already reached: ring now */
+    MUSE_COUNTDOWN_RESTORE_PAUSED,   /* frozen remainder restored */
+} muse_countdown_restore_t;
+
+/* Rebuild a fresh countdown from its NVS record. Only an IDLE struct
+ * restores -- a live countdown is never clobbered -- and a record
+ * that cannot be a real countdown is refused (a running target of 0
+ * or absurdly far out, a paused remainder of 0 or over the 99:59
+ * roller maximum). A running target already reached becomes FIRED,
+ * so the ring is owed rather than lost; the duration is not in the
+ * record and stays whatever the struct already holds. */
+muse_countdown_restore_t muse_countdown_restore(muse_countdown_t *cd,
+                                                uint8_t saved_state,
+                                                time_t saved_target,
+                                                uint32_t saved_remaining,
+                                                time_t now);
 
 /* The live target for the RTC slot, or 0 when nothing is running. */
 time_t muse_countdown_target(const muse_countdown_t *cd);

@@ -2,10 +2,11 @@
 /*
  * muse_clock_ui.c -- the Clock page (see muse_clock_ui.h).
  *
- * Navigation: the Clock home page has four rows; each opens a
- * second-level page that is a child of the home page and is dropped
- * when the user leaves it, so every open is a fresh build (the
- * stopwatch reset rule and the countdown roller both rely on that).
+ * Navigation: the Clock home page is a 2x2 grid of 140x95 cards;
+ * each opens a second-level page that is a child of the home page
+ * and is dropped when the user leaves it, so every open is a fresh
+ * build (the stopwatch reset rule and the countdown roller both
+ * rely on that).
  * Back is the top-left "<" or a right swipe, the same as the alarm
  * roller page; the Clock home page's own back returns to Settings.
  *
@@ -15,9 +16,9 @@
  * on). On the 185b that reproduces the mockup pixel for pixel; on
  * any other size the page stays centred instead of drifting.
  *
- * The dial is plain LVGL objects: a round CARD face, twelve tick
- * lines (hour ticks longer), twelve numeral labels, and three hand
- * lines whose points live in static arrays -- lv_line_set_points()
+ * The dial is plain LVGL objects: a round CARD face, sixty tick
+ * lines (every fifth one longer), twelve numeral labels, and three
+ * hand lines whose points live in static arrays -- lv_line_set_points()
  * keeps the pointer, so the arrays must outlive the lines. The
  * hands are redrawn only when the second changes.
  *
@@ -249,10 +250,18 @@ static void back_to_home(void)
     } else if (page == s_alarm) {
         s_alarm = NULL;
     } else if (page == s_alarm_time) {
+        /* BOOT is the one exit that does not save first (the back
+         * button and the swipe both save on the way out, in
+         * muse_alarm_ui's on_page_back): save here too, or the
+         * rollers' fresh values are lost (m-1, 2026-12-06). The
+         * save no-ops once the rollers are gone, so a second exit
+         * cannot write through freed objects. */
+        muse_alarm_ui_time_page_save();
         s_alarm_time = NULL;
     } else if (page == s_cd_set) {
         s_cd_set = NULL;
     } else if (page == s_cd_wheels) {
+        cd_set_save();
         s_cd_wheels = NULL;
         /* The rollers go with the page: clear them, or a later save
          * would write through freed objects. */
@@ -367,6 +376,7 @@ static void open_dial(void);
 static void open_alarm(void);
 static void open_cd_set(void);
 static void open_cd_wheels(void);
+static void cd_set_save(void);   /* the wheels' save (m-1: BOOT exits through back_to_home) */
 static void on_cd_open_wheels(lv_event_t *e);
 static void open_cd_run(void);
 static void open_stopwatch(void);
@@ -911,7 +921,11 @@ static void open_cd_wheels(void)
         s_cd_wheels = clock_page(s_clock, "设置倒计时", on_cd_wheels_back);
         const int roller_w = clock_w() < 300 ? MUSE_ALARM_UI_ROLLER_W_SMALL
                                              : MUSE_ALARM_UI_ROLLER_W;
-        const int dx = roller_w / 2 + 17;
+        /* 126 px apart (roller_w/2 + 8), the tighter spacing f684163
+         * set: the two-level split (32342c4) rewrote this page with
+         * the old +17 and the 144 px gap came back (m-3, 2026-12-06).
+         * The alarm roller keeps its own +17 (muse_alarm_ui.c). */
+        const int dx = roller_w / 2 + 8;
         s_cd_min_roller = muse_alarm_ui_make_roller(s_cd_wheels, -dx,
                                                     dur / 60, 100);
         s_cd_sec_roller = muse_alarm_ui_make_roller(s_cd_wheels, dx, dur % 60,

@@ -347,6 +347,49 @@ void muse_settings_set_alarm_days(int days)
     notify(MUSE_SETTING_ALARM);
 }
 
+/* The countdown's NVS record (2026-12-06, review M-1): three keys in
+ * the same "muse" namespace as the alarm, one commit, the same
+ * save/load shape as the other setters. */
+void muse_settings_countdown_save(uint8_t state, int64_t target,
+                                  uint32_t remaining)
+{
+    nvs_set_u8(s_nvs, "cd_state", state);
+    nvs_set_i64(s_nvs, "cd_target", target);
+    nvs_set_u32(s_nvs, "cd_remain", remaining);
+    nvs_commit(s_nvs);
+}
+
+bool muse_settings_countdown_load(uint8_t *state, int64_t *target,
+                                  uint32_t *remaining)
+{
+    uint8_t st = 0;
+    if (nvs_get_u8(s_nvs, "cd_state", &st) != ESP_OK) {
+        return false;   /* no record: nothing was running */
+    }
+    int64_t tgt = 0;
+    uint32_t rem = 0;
+    (void)nvs_get_i64(s_nvs, "cd_target", &tgt);
+    (void)nvs_get_u32(s_nvs, "cd_remain", &rem);
+    if (state != NULL) {
+        *state = st;
+    }
+    if (target != NULL) {
+        *target = tgt;
+    }
+    if (remaining != NULL) {
+        *remaining = rem;
+    }
+    return true;
+}
+
+void muse_settings_countdown_clear(void)
+{
+    nvs_erase_key(s_nvs, "cd_state");
+    nvs_erase_key(s_nvs, "cd_target");
+    nvs_erase_key(s_nvs, "cd_remain");
+    nvs_commit(s_nvs);
+}
+
 void muse_settings_set_wifi_on(bool on)
 {
     s.wifi_on = on;

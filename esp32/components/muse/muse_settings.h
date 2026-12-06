@@ -102,6 +102,19 @@ void muse_settings_set_alarm_min(int min);
 /* Both at once (the time picker page): one notification, one re-arm. */
 void muse_settings_set_alarm_time(int hour, int min);
 void muse_settings_set_alarm_days(int days);
+/* The countdown's NVS record (2026-12-06, review M-1): a running or
+ * paused countdown survives a reboot and a deep sleep, so one that
+ * comes due while the device is off rings as a countdown. `state` is
+ * MUSE_COUNTDOWN_SAVED_RUNNING (with the target epoch) or
+ * MUSE_COUNTDOWN_SAVED_PAUSED (with the frozen remainder, seconds);
+ * load returns false when no record exists. Clear erases the keys
+ * (cancelled, or the ring ended). No listener notification: the input
+ * task reads the record directly at boot. */
+void muse_settings_countdown_save(uint8_t state, int64_t target,
+                                  uint32_t remaining);
+bool muse_settings_countdown_load(uint8_t *state, int64_t *target,
+                                  uint32_t *remaining);
+void muse_settings_countdown_clear(void);
 void muse_settings_set_wifi_on(bool on);
 void muse_settings_set_ble_on(bool on);
 void muse_settings_set_proxy(bool on);

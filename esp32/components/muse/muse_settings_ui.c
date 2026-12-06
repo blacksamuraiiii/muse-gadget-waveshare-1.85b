@@ -1521,7 +1521,7 @@ static void tick_sleep(void)
 /* ---------- Clock ---------- */
 
 /* The old Alarm page moved into the Clock page (2026-12-02): the
- * Settings home row is now "时钟", and everything alarm -- the
+ * Settings home row is now "Time", and everything alarm -- the
  * switch, the time picker, the repeat mask, the ring hint -- lives
  * in muse_clock_ui.c. Leaving the Clock home page returns here. */
 static void on_clock_back(lv_event_t *e)
