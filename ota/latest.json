@@ -1,7 +1,7 @@
 {
-  "version": "1.5.4",
-  "url": "https://github.com/blacksamuraiiii/muse-gadget-waveshare-1.85b/releases/download/v1.5.4/muse-gadget.bin",
-  "sha256": "f442c878f157fbcc3080cd7c50ec3bbc69597f1c50892c64da179c3934bcc669",
-  "size": 4067328,
-  "notes": "1.5.4a–f 测试周期收口：内存优化第一批（音频播放与三个 setup 任务栈入 PSRAM、LCD 分带 2 行）；连接恢复（半开连接 150 s 自愈 + 连接历史环）；闹钟 v1（滚轮设时、全屏响闹页、当天改时当天响、试响不盖戳）；打砖块移植（一条命、倾斜主控）；1.5.4b/f 两轮评审修补（响铃 6 秒宽限与按键沿、PSRAM 任务删除配对、video_wifi 泄漏、词卡/听力重试位退回）；1.5.4c 合入首页图标彩色、体积精简（数独摘出编译）、描红写字与幸运大转盘（取消每日上限）；1.5.4d 实机反馈批（判别音效、描红换霞鹜文楷、拼音预渲染位图、横向卡片贴边）；1.5.4e 全面审查修复批（描红判分增量计算、PET_FEE 回执带来源、CJK 字库去假名与 kerning、TTS 修复批：重试前置内存门、429 识别、预热栈 12 KB）；学习页卡片换图（数学=七档中式算盘、单词=红苹果、语文改竹青）。公开镜像不含 Wi-Fi、静态地址、SDK token 与自建中继地址。"
+  "version": "1.5.5",
+  "url": "https://github.com/blacksamuraiiii/muse-gadget-waveshare-1.85b/releases/download/v1.5.5/muse-gadget.bin",
+  "sha256": "9942e8d3e9581e0e9528a0850f7244dc254ce356cb3d36aa064553d35e19d194",
+  "size": 4063232,
+  "notes": "1.5.5a–e 测试周期收口：语文练习二三期共 30 字（描红笔画表与 LXGW 虚影同源，覆盖率实测 100%，期号卡字体与拼音修复）；内存配方（静态缓冲入 PSRAM、SLEEPING 提示）与会话缓冲开机预留（重连不再向碎片化 PSRAM 要 6×64 KB）；时钟页整页（2×2 卡片首页、表盘 60 刻度三针、闹钟 v2、倒计时拆两级、秒表、RTC 槽位仲裁）；滚轮页禁长按返回、长按页面与 BOOT 返回；倒计时目标 epoch 存 NVS、深睡醒来继续响，F-A1 闹钟戳持久化避免倒计时先响成闹钟；UI 卡死看门狗（20 s 打印回溯、30 s 自动重启）；上游借鉴移植（TLS 会话恢复、VM API 加固、WS 控制帧、Wi-Fi 解钉、语音条重发 v2、DMA 保留池记账）。公开镜像不含 Wi-Fi、静态地址、SDK token 与自建中继地址。"
 }
