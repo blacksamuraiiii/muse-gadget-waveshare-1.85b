@@ -97,6 +97,16 @@ void muse_settings_set_mic_gain(int db);
 void muse_settings_set_brightness(int pct);
 void muse_settings_set_sleep_s(int secs);
 void muse_settings_set_alarm_on(bool on);
+
+/* The local date of the last real alarm ring (the F-A1 stamp), persisted
+ * so a deep-sleep boot can tell "today's alarm already rang" from "the
+ * countdown woke us" (2026-12-06, P1 of the countdown-NVS review: the
+ * RAM-only stamp was lost across deep sleep, so a countdown due in the
+ * afternoon rang as ALARM 07:00 first). year is tm_year-style
+ * (year - 1900), yday is tm_yday, hour/minute the alarm's HH:MM at the
+ * ring. A console test ring never writes it. */
+void muse_settings_alarm_rung_save(int year, int yday, int hour, int min);
+bool muse_settings_alarm_rung_load(int *year, int *yday, int *hour, int *min);
 void muse_settings_set_alarm_hour(int hour);
 void muse_settings_set_alarm_min(int min);
 /* Both at once (the time picker page): one notification, one re-arm. */

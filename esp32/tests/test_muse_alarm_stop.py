@@ -166,6 +166,17 @@ static void muse_state_set_caption(const char *fmt, ...) { (void)fmt; }
 static int muse_settings_alarm_hour(void) { return fake_alarm_h; }
 static int muse_settings_alarm_min(void) { return fake_alarm_m; }
 static int muse_settings_alarm_days(void) { return 0x7F; }
+/* 2026-12-06 (P1): alarm_start_kind() now persists the F-A1 stamp and the
+ * boot path reads it back; these two are the host stubs for that pair. */
+static void muse_settings_alarm_rung_save(int year, int yday, int hour, int min)
+{
+    (void)year; (void)yday; (void)hour; (void)min;
+}
+static bool __attribute__((unused)) muse_settings_alarm_rung_load(int *year, int *yday, int *hour, int *min)
+{
+    (void)year; (void)yday; (void)hour; (void)min;
+    return false;
+}
 
 /* ---- the alarm state the extracted code shares ---- */
 #define GRACE_US 6000000

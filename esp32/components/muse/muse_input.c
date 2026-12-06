@@ -471,6 +471,34 @@ static time_t alarm_today_target(time_t now)
     return mktime(&cand);
 }
 
+/* Boot: pull the persisted ring stamp back into RAM (P1, 2026-12-06). The
+ * F-A1 stamp gates both alarm_arm_next()'s "same time, already rang" skip
+ * and the boot kind decision, so it has to survive deep sleep. */
+static void alarm_rung_restore(void)
+{
+    int year = 0, yday = 0, hour = 0, min = 0;
+    if (!muse_settings_alarm_rung_load(&year, &yday, &hour, &min)) {
+        return;
+    }
+    s_alarm_last_rung_year = year;
+    s_alarm_last_rung_yday = yday;
+    s_alarm_last_rung_h = hour;
+    s_alarm_last_rung_m = min;
+}
+
+/* Did the alarm already ring today (local date)? The boot uses this to
+ * rule the alarm out as the wake source, whatever its HH:MM says. */
+static bool alarm_rung_today(time_t now)
+{
+    if (s_alarm_last_rung_yday < 0) {
+        return false;
+    }
+    struct tm lt;
+    localtime_r(&now, &lt);
+    return s_alarm_last_rung_year == lt.tm_year + 1900 &&
+           s_alarm_last_rung_yday == lt.tm_yday;
+}
+
 /* Settings changed, or boot: on arms the next occurrence, off leaves no wake
  * source at all - and clears AF, or a stale flag would hold INT low. */
 void muse_input_alarm_sync(void)
@@ -533,6 +561,12 @@ static void alarm_start_kind(const char *why, bool is_countdown)
             s_alarm_last_rung_yday = lt.tm_yday;
             s_alarm_last_rung_h = muse_settings_alarm_hour();
             s_alarm_last_rung_m = muse_settings_alarm_min();
+            /* Persist it too (P1, 2026-12-06): a deep-sleep boot must be
+             * able to tell that today's alarm already rang, or a countdown
+             * due later the same day is misread as the alarm. */
+            muse_settings_alarm_rung_save(lt.tm_year, lt.tm_yday,
+                                          s_alarm_last_rung_h,
+                                          s_alarm_last_rung_m);
         }
     }
     ESP_LOGI(TAG, "%s ringing (%s)", is_countdown ? "countdown" : "alarm", why);
@@ -1322,6 +1356,7 @@ static void input_task(void *arg)
      * when the restore fired it. Both due is the tie, and the alarm
      * goes first -- the countdown stays FIRED and rings right after
      * the alarm ring ends. */
+    alarm_rung_restore();
     countdown_restore_from_nvs();
     time_t boot_now = 0;
     const bool boot_have_now = muse_rtc_now(&boot_now);
@@ -1330,7 +1365,8 @@ static void input_task(void *arg)
     const bool boot_alarm_due = muse_settings_alarm_on() &&
                                 muse_rtc_alarm_pending() &&
                                 boot_alarm_today != 0 &&
-                                boot_alarm_today <= boot_now;
+                                boot_alarm_today <= boot_now &&
+                                !alarm_rung_today(boot_now);
     if (boot_alarm_due) {
         alarm_start("boot");
     } else if (muse_countdown_state(&s_countdown) == MUSE_COUNTDOWN_FIRED) {

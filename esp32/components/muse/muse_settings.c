@@ -350,6 +350,39 @@ void muse_settings_set_alarm_days(int days)
 /* The countdown's NVS record (2026-12-06, review M-1): three keys in
  * the same "muse" namespace as the alarm, one commit, the same
  * save/load shape as the other setters. */
+void muse_settings_alarm_rung_save(int year, int yday, int hour, int min)
+{
+    /* Four bytes in one blob: tm_year fits a byte until 2155, so the
+     * stamp costs one key and one commit, same as the countdown record. */
+    uint8_t b[4] = {(uint8_t)(year & 0xFF), (uint8_t)(yday & 0xFF),
+                    (uint8_t)(hour & 0xFF), (uint8_t)(min & 0xFF)};
+    nvs_set_blob(s_nvs, "alarm_rung", b, sizeof(b));
+    nvs_commit(s_nvs);
+}
+
+bool muse_settings_alarm_rung_load(int *year, int *yday, int *hour, int *min)
+{
+    uint8_t b[4];
+    size_t len = sizeof(b);
+    if (nvs_get_blob(s_nvs, "alarm_rung", b, &len) != ESP_OK ||
+        len != sizeof(b)) {
+        return false;
+    }
+    if (year != NULL) {
+        *year = b[0];
+    }
+    if (yday != NULL) {
+        *yday = b[1];
+    }
+    if (hour != NULL) {
+        *hour = b[2];
+    }
+    if (min != NULL) {
+        *min = b[3];
+    }
+    return true;
+}
+
 void muse_settings_countdown_save(uint8_t state, int64_t target,
                                   uint32_t remaining)
 {

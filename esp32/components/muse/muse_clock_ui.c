@@ -235,6 +235,8 @@ static void show_clock(lv_obj_t *page)
     }
 }
 
+static void cd_set_save(void);   /* defined below; no-ops once the rollers are gone */
+
 /* Drop the current second-level page (if any) and return home. The
  * page is deleted asynchronously, so the pointer is cleared first:
  * a tick between here and the delete must not touch it. */
@@ -376,7 +378,6 @@ static void open_dial(void);
 static void open_alarm(void);
 static void open_cd_set(void);
 static void open_cd_wheels(void);
-static void cd_set_save(void);   /* the wheels' save (m-1: BOOT exits through back_to_home) */
 static void on_cd_open_wheels(lv_event_t *e);
 static void open_cd_run(void);
 static void open_stopwatch(void);
