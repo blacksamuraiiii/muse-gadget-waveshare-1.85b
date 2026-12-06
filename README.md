@@ -54,7 +54,7 @@
 - **稳定性**：UI 卡死看门狗（清醒状态 20 s 无新帧打印任务回溯，30 s 自动重启）。
 - **上游借鉴移植**：TLS 会话恢复、VM API 加固、WS 控制帧、Wi-Fi 解钉、语音条重发 v2、DMA 保留池记账。
 
-状态：编译 `exit=0`，bin `0x3e1000`（4,063,232 B），app 槽余 `0x1f000` = 124 KB（3%）；镜像内含版本串 `1.5.5`；host 受影响模块 `test_muse_alarm_stop` / `test_muse_countdown` / `test_watcher_sleep_contract` 全过。公开镜像不含 Wi-Fi、静态地址、SDK token 与自建中继地址。
+状态：编译 `exit=0`，bin `0x3e2000`（4,067,328 B，含 4 KB Secure Boot 签名块），app 槽余 `0x1f000` = 124 KB（3%）；镜像内含版本串 `1.5.5`；host 受影响模块 `test_muse_alarm_stop` / `test_muse_countdown` / `test_watcher_sleep_contract` 全过。公开镜像不含 Wi-Fi、静态地址、SDK token 与自建中继地址。
 
 ### v1.5.4（2026-11-22，正式版）
 
