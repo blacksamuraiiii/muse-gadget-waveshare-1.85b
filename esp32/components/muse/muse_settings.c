@@ -347,14 +347,19 @@ void muse_settings_set_alarm_days(int days)
     notify(MUSE_SETTING_ALARM);
 }
 
-/* The countdown's NVS record (2026-12-06, review M-1): three keys in
- * the same "muse" namespace as the alarm, one commit, the same
- * save/load shape as the other setters. */
+/* The F-A1 stamp's NVS record (2026-12-06, P1; layout fixed
+ * 2026-12-07): six bytes in one blob in the same "muse" namespace
+ * as the alarm, one commit. Layout is little-endian: year u16 (the
+ * full year, e.g. 2026), yday u16 (tm_yday, 0-365), hour u8,
+ * minute u8. The first 4-byte form stored year and yday in one byte
+ * each: its yday truncated past Sep 13 and its year was tm_year, so
+ * a restored stamp never matched. Load rejects any record that is
+ * not 6 bytes, so a device that wrote the old form simply has no
+ * stamp until the next real ring overwrites it. */
 void muse_settings_alarm_rung_save(int year, int yday, int hour, int min)
 {
-    /* Four bytes in one blob: tm_year fits a byte until 2155, so the
-     * stamp costs one key and one commit, same as the countdown record. */
-    uint8_t b[4] = {(uint8_t)(year & 0xFF), (uint8_t)(yday & 0xFF),
+    uint8_t b[6] = {(uint8_t)(year & 0xFF), (uint8_t)((year >> 8) & 0xFF),
+                    (uint8_t)(yday & 0xFF), (uint8_t)((yday >> 8) & 0xFF),
                     (uint8_t)(hour & 0xFF), (uint8_t)(min & 0xFF)};
     nvs_set_blob(s_nvs, "alarm_rung", b, sizeof(b));
     nvs_commit(s_nvs);
@@ -362,23 +367,23 @@ void muse_settings_alarm_rung_save(int year, int yday, int hour, int min)
 
 bool muse_settings_alarm_rung_load(int *year, int *yday, int *hour, int *min)
 {
-    uint8_t b[4];
+    uint8_t b[6];
     size_t len = sizeof(b);
     if (nvs_get_blob(s_nvs, "alarm_rung", b, &len) != ESP_OK ||
         len != sizeof(b)) {
         return false;
     }
     if (year != NULL) {
-        *year = b[0];
+        *year = b[0] | (b[1] << 8);
     }
     if (yday != NULL) {
-        *yday = b[1];
+        *yday = b[2] | (b[3] << 8);
     }
     if (hour != NULL) {
-        *hour = b[2];
+        *hour = b[4];
     }
     if (min != NULL) {
-        *min = b[3];
+        *min = b[5];
     }
     return true;
 }

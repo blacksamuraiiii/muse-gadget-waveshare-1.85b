@@ -35,6 +35,14 @@ alarm and the countdown. The A-10 check reads `alarm_start_kind`
 now, and the harness extracts `rtc_slot_sync` too, with the real
 `muse_countdown.c` linked in (no countdown is running in these
 scenarios, so the slot always picks the alarm).
+
+2026-12-07 (P1 layout fix): the F-A1 stamp's NVS blob went from 4
+bytes to 6 (year u16 + yday u16, little-endian), because the 4-byte
+form stored tm_year and a 1-byte yday, so a restored stamp never
+matched after a deep-sleep boot. `test_alarm_rung_nvs_roundtrip`
+compiles the REAL save/load out of `muse_settings.c` against a fake
+NVS blob store and checks the whole save -> load -> restore ->
+today chain, including the Dec 6 case that caught the bug.
 """
 import os
 from pathlib import Path
@@ -47,51 +55,19 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUT = ROOT / "components" / "muse" / "muse_input.c"
+SETTINGS = ROOT / "components" / "muse" / "muse_settings.c"
 
 GRACE_US = 6_000_000
 
-
-def function(source, ret, name):
-    """The `ret name(...) { ... }` definition, braces matched."""
-    match = re.search(r"(?:static )?" + ret + r" " + name + r"\([^)]*\)\s*\{", source)
-    start, pos, depth = match.start(), match.end(), 1
-    while depth:
-        depth += (source[pos] == "{") - (source[pos] == "}")
-        pos += 1
-    return source[start:pos]
-
-
-def ring_branch(source):
-    """The `if (s_alarm_ringing) { ... }` stop branch of input_task()."""
-    anchor = source.index("/* Waking the display makes the CST816S report one phantom press")
-    start = source.rindex("if (s_alarm_ringing) {", 0, anchor)
-    pos, depth = source.index("{", start) + 1, 1
-    while depth:
-        depth += (source[pos] == "{") - (source[pos] == "}")
-        pos += 1
-    return source[start:pos]
-
-
-class AlarmStopTest(unittest.TestCase):
-    def test_alarm_stop_paths(self):
-        cc = shlex.split(os.environ.get("CC", "cc"))
-        if not cc or not shutil.which(cc[0]):
-            self.skipTest("C compiler unavailable")
-        source = INPUT.read_text()
-
-        # A-10: the ring timestamp is written before the ringing flag, so
-        # the LVGL thread can never read a fresh flag with a stale time.
-        # (2026-12-02: the body moved into alarm_start_kind; the
-        # alarm_start wrapper only forwards to it.)
-        start = function(source, "void", "alarm_start_kind")
-        self.assertLess(start.index("s_alarm_ring_us = "),
-                        start.index("s_alarm_ringing = true;"))
-        branch = ring_branch(source)
-        self.assertIn("const bool held_edge = held_now && !s_talk_down_seen;", branch)
-        self.assertIn("(held_edge && !grace)", branch)
-
-        code = r"""
-#define _POSIX_C_SOURCE 200809L   /* localtime_r, under -std=c11 */
+# The harness shared by both tests in this file, split in three:
+# the fakes for the clock, board, RTC and alarm settings
+# (HARNESS_PROLOGUE), the alarm state the extracted code shares
+# plus the reset/mk_time helpers (HARNESS_TAIL), and the alarm_rung
+# save/load pair in between. Each test supplies its own pair:
+# no-op stubs in the stop-path test (the boot restore is out of
+# scope there), the real functions from muse_settings.c against a
+# fake NVS blob store in the round-trip test.
+HARNESS_PROLOGUE = r"""#define _POSIX_C_SOURCE 200809L   /* localtime_r, under -std=c11 */
 #include <assert.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -166,7 +142,10 @@ static void muse_state_set_caption(const char *fmt, ...) { (void)fmt; }
 static int muse_settings_alarm_hour(void) { return fake_alarm_h; }
 static int muse_settings_alarm_min(void) { return fake_alarm_m; }
 static int muse_settings_alarm_days(void) { return 0x7F; }
-/* 2026-12-06 (P1): alarm_start_kind() now persists the F-A1 stamp and the
+"""
+
+
+HARNESS_STUBS = r"""/* 2026-12-06 (P1): alarm_start_kind() now persists the F-A1 stamp and the
  * boot path reads it back; these two are the host stubs for that pair. */
 static void muse_settings_alarm_rung_save(int year, int yday, int hour, int min)
 {
@@ -178,7 +157,10 @@ static bool __attribute__((unused)) muse_settings_alarm_rung_load(int *year, int
     return false;
 }
 
-/* ---- the alarm state the extracted code shares ---- */
+"""
+
+
+HARNESS_TAIL = r"""/* ---- the alarm state the extracted code shares ---- */
 #define GRACE_US 6000000
 #define ALARM_TOUCH_GRACE_US (6LL * 1000 * 1000)
 #define ALARM_RING_US (30LL * 1000 * 1000)
@@ -220,7 +202,7 @@ static bool s_alarm_weekly;
 static bool s_ring_is_countdown;
 
 /* alarm_stop() stubbed: the decision is what this pins, not the re-arm. */
-static void alarm_stop(const char *why) { (void)why; alarm_stop_calls++; s_alarm_ringing = false; }
+static void __attribute__((unused)) alarm_stop(const char *why) { (void)why; alarm_stop_calls++; s_alarm_ringing = false; }
 static void reset_alarm(void) {
     s_alarm_ringing = false;
     s_alarm_ring_us = 0;
@@ -241,7 +223,7 @@ static void reset_alarm(void) {
 /* 2026-11-22 (a Sunday) at h:m local -- the R-3 scenarios all run on
  * one day, so mktime/localtime_r round-trip in whatever TZ the host
  * runs in. */
-static time_t mk_time(int day, int h, int m) {
+static time_t __attribute__((unused)) mk_time(int day, int h, int m) {
     struct tm tm = {0};
     tm.tm_year = 2026 - 1900;
     tm.tm_mon = 10;
@@ -252,6 +234,48 @@ static time_t mk_time(int day, int h, int m) {
     return mktime(&tm);
 }
 """
+
+
+def function(source, ret, name):
+    """The `ret name(...) { ... }` definition, braces matched."""
+    match = re.search(r"(?:static )?" + ret + r" " + name + r"\([^)]*\)\s*\{", source)
+    start, pos, depth = match.start(), match.end(), 1
+    while depth:
+        depth += (source[pos] == "{") - (source[pos] == "}")
+        pos += 1
+    return source[start:pos]
+
+
+def ring_branch(source):
+    """The `if (s_alarm_ringing) { ... }` stop branch of input_task()."""
+    anchor = source.index("/* Waking the display makes the CST816S report one phantom press")
+    start = source.rindex("if (s_alarm_ringing) {", 0, anchor)
+    pos, depth = source.index("{", start) + 1, 1
+    while depth:
+        depth += (source[pos] == "{") - (source[pos] == "}")
+        pos += 1
+    return source[start:pos]
+
+
+class AlarmStopTest(unittest.TestCase):
+    def test_alarm_stop_paths(self):
+        cc = shlex.split(os.environ.get("CC", "cc"))
+        if not cc or not shutil.which(cc[0]):
+            self.skipTest("C compiler unavailable")
+        source = INPUT.read_text()
+
+        # A-10: the ring timestamp is written before the ringing flag, so
+        # the LVGL thread can never read a fresh flag with a stale time.
+        # (2026-12-02: the body moved into alarm_start_kind; the
+        # alarm_start wrapper only forwards to it.)
+        start = function(source, "void", "alarm_start_kind")
+        self.assertLess(start.index("s_alarm_ring_us = "),
+                        start.index("s_alarm_ringing = true;"))
+        branch = ring_branch(source)
+        self.assertIn("const bool held_edge = held_now && !s_talk_down_seen;", branch)
+        self.assertIn("(held_edge && !grace)", branch)
+
+        code = HARNESS_PROLOGUE + HARNESS_STUBS + HARNESS_TAIL
         # Order matters (C11, no implicit declarations): the kind
         # before its wrapper, the slot sync before the arm that calls it.
         code += function(source, "void", "alarm_start_kind") + "\n"
@@ -367,6 +391,213 @@ int main(void) {
     assert(s_alarm_target == mk_time(23, 7, 0));
 
     printf("alarm stop paths OK (grace=%d us)\n", GRACE_US);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            (path / "check.c").write_text(code)
+            subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "components" / "muse"),
+                            str(path / "check.c"),
+                            str(ROOT / "components" / "muse" / "muse_countdown.c"),
+                            "-o", str(path / "check")],
+                           check=True)
+            subprocess.run([str(path / "check")], check=True)
+
+    def test_alarm_rung_nvs_roundtrip(self):
+        """The F-A1 stamp's NVS round trip (P1 layout fix, 2026-12-07).
+
+        The 2026-12-06 4-byte blob was broken two ways at once: the
+        save call passed tm_year (126) while every consumer expects
+        the full year (2026), and yday (0-365) was stored in one byte,
+        so Dec 6 (yday 339) came back as 83. After a deep-sleep boot
+        alarm_rung_today() was always false and the P1 fix did
+        nothing. This compiles the REAL muse_settings_alarm_rung_save
+        and load out of muse_settings.c against a fake NVS blob store
+        -- not the no-op stubs the stop-path test uses, which is
+        exactly why the round trip was uncovered -- plus the real
+        alarm_rung_restore / alarm_rung_today and alarm_start_kind
+        out of muse_input.c, and checks save -> load -> restore ->
+        today end to end, including the call site (a real ring must
+        save the full year), the yday byte boundary, the cross-year
+        cases, and the old 4-byte record being refused.
+        """
+        cc = shlex.split(os.environ.get("CC", "cc"))
+        if not cc or not shutil.which(cc[0]):
+            self.skipTest("C compiler unavailable")
+        source = INPUT.read_text()
+        settings = SETTINGS.read_text()
+
+        code = HARNESS_PROLOGUE
+        code += r"""
+/* ---- fake NVS: one blob slot, byte-exact ---- */
+typedef int nvs_handle_t;
+static nvs_handle_t s_nvs = 1;
+static uint8_t fake_blob[64];
+static size_t fake_blob_len = 0;
+static bool fake_blob_present = false;
+static esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *value, size_t length)
+{
+    (void)h;
+    assert(strcmp(key, "alarm_rung") == 0);
+    assert(length <= sizeof(fake_blob));
+    memcpy(fake_blob, value, length);
+    fake_blob_len = length;
+    fake_blob_present = true;
+    return ESP_OK;
+}
+static esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *out_value, size_t *length)
+{
+    (void)h;
+    assert(strcmp(key, "alarm_rung") == 0);
+    if (!fake_blob_present) {
+        return 1;   /* ESP_ERR_NVS_NOT_FOUND */
+    }
+    if (*length < fake_blob_len) {
+        return 1;   /* too small: the real NVS reports invalid length */
+    }
+    memcpy(out_value, fake_blob, fake_blob_len);
+    *length = fake_blob_len;
+    return ESP_OK;
+}
+static esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
+/* Seed the slot directly (the old 4-byte form, or no record at all). */
+static void fake_blob_seed(const uint8_t *b, size_t len)
+{
+    if (len == 0) {
+        fake_blob_present = false;
+        fake_blob_len = 0;
+        return;
+    }
+    assert(len <= sizeof(fake_blob));
+    memcpy(fake_blob, b, len);
+    fake_blob_len = len;
+    fake_blob_present = true;
+}
+"""
+        # The real codec, extracted from muse_settings.c (order matters:
+        # the fakes above must be declared before it, and it before the
+        # restore that calls load and the ring that calls save).
+        code += function(settings, "void", "muse_settings_alarm_rung_save") + "\n"
+        code += function(settings, "bool", "muse_settings_alarm_rung_load") + "\n"
+        code += HARNESS_TAIL
+        code += function(source, "void", "alarm_start_kind") + "\n"
+        code += function(source, "void", "alarm_start") + "\n"
+        code += function(source, "void", "rtc_slot_sync") + "\n"
+        code += function(source, "void", "alarm_arm_next") + "\n"
+        code += function(source, "void", "alarm_rung_restore") + "\n"
+        code += function(source, "bool", "alarm_rung_today") + "\n"
+        code += r"""
+/* A local date at h:m -- mktime/localtime_r round-trip in whatever
+ * TZ the host runs in, so the yday values below are the calendar's,
+ * not the host's. */
+static time_t mk_date(int year, int mon0, int day, int h, int m) {
+    struct tm tm = {0};
+    tm.tm_year = year - 1900; tm.tm_mon = mon0; tm.tm_mday = day;
+    tm.tm_hour = h; tm.tm_min = m; tm.tm_isdst = -1;
+    return mktime(&tm);
+}
+static int day_yday(time_t t) {
+    struct tm lt;
+    localtime_r(&t, &lt);
+    return lt.tm_yday;
+}
+
+int main(void) {
+    int y, d, h, m;
+    /* The calendar facts this pins (2026 is not a leap year). */
+    assert(day_yday(mk_date(2026, 11, 6, 8, 0)) == 339);
+    assert(day_yday(mk_date(2027, 0, 1, 8, 0)) == 0);
+    assert(day_yday(mk_date(2026, 8, 13, 8, 0)) == 255);
+    assert(day_yday(mk_date(2026, 8, 14, 8, 0)) == 256);
+    assert(day_yday(mk_date(2026, 11, 31, 8, 0)) == 364);
+
+    /* 1. The P1 scenario end to end: a real 07:00 ring on Dec 6 saves
+     * the stamp; a reboot restores it; the day still counts. */
+    reset_alarm();
+    fake_rtc_ok = true; fake_rtc_now = mk_date(2026, 11, 6, 6, 30);
+    fake_alarm_h = 7; fake_alarm_m = 0; fake_talk_down = false;
+    alarm_start("clock");
+    /* The blob on the wire is the 6-byte layout: year u16 LE,
+     * yday u16 LE, hour, minute. */
+    assert(fake_blob_present && fake_blob_len == 6);
+    assert(fake_blob[0] == 0xEA && fake_blob[1] == 0x07);  /* 2026 */
+    assert(fake_blob[2] == 0x53 && fake_blob[3] == 0x01);  /* 339 */
+    assert(fake_blob[4] == 7 && fake_blob[5] == 0);
+    /* The reboot: RAM statics back to -1, then restore. */
+    reset_alarm();
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_year == 2026 && s_alarm_last_rung_yday == 339 &&
+           s_alarm_last_rung_h == 7 && s_alarm_last_rung_m == 0);
+    assert(alarm_rung_today(mk_date(2026, 11, 6, 8, 0)));
+    assert(!alarm_rung_today(mk_date(2026, 11, 7, 8, 0)));
+
+    /* The restored stamp gates alarm_arm_next's skip too: a clock
+     * jump back to 06:00 the same day must NOT re-arm today 07:00. */
+    fake_rtc_now = mk_date(2026, 11, 6, 6, 0);
+    alarm_arm_next();
+    assert(s_alarm_target == mk_date(2026, 11, 7, 7, 0));
+
+    /* 2. Jan 1 (yday 0): a New Year's Day ring counts that day
+     * only -- and the other way, a Dec 31 ring does not carry
+     * into Jan 1. */
+    reset_alarm();
+    muse_settings_alarm_rung_save(2027, 0, 7, 0);
+    reset_alarm();
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_year == 2027 && s_alarm_last_rung_yday == 0);
+    assert(alarm_rung_today(mk_date(2027, 0, 1, 8, 0)));
+    assert(!alarm_rung_today(mk_date(2026, 11, 31, 8, 0)));
+    reset_alarm();
+    muse_settings_alarm_rung_save(2026, 364, 7, 0);
+    reset_alarm();
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_year == 2026 && s_alarm_last_rung_yday == 364);
+    assert(alarm_rung_today(mk_date(2026, 11, 31, 8, 0)));
+    assert(!alarm_rung_today(mk_date(2027, 0, 1, 8, 0)));
+
+    /* 3. The yday byte boundary: 255 and 256 both survive the
+     * round trip (the old 1-byte yday truncated 256 to 0). */
+    reset_alarm();
+    muse_settings_alarm_rung_save(2026, 255, 7, 0);
+    reset_alarm();
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_yday == 255);
+    assert(alarm_rung_today(mk_date(2026, 8, 13, 8, 0)));
+    reset_alarm();
+    muse_settings_alarm_rung_save(2026, 256, 7, 0);
+    reset_alarm();
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_yday == 256);
+    assert(alarm_rung_today(mk_date(2026, 8, 14, 8, 0)));
+
+    /* 4. The old 4-byte record is refused, not misread: a device
+     * that wrote it has no stamp until the next real ring. The
+     * out-parameters are left alone on refusal. */
+    reset_alarm();
+    {
+        const uint8_t old[4] = {126, 83, 7, 0};  /* 2026-12-06, old form */
+        fake_blob_seed(old, sizeof(old));
+    }
+    y = d = h = m = -7;
+    assert(!muse_settings_alarm_rung_load(&y, &d, &h, &m));
+    assert(y == -7 && d == -7 && h == -7 && m == -7);
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_year == -1 && s_alarm_last_rung_yday == -1);
+    assert(!alarm_rung_today(mk_date(2026, 11, 6, 8, 0)));
+
+    /* 5. No record at all: load is false, restore is a no-op. */
+    reset_alarm();
+    fake_blob_seed(NULL, 0);
+    y = d = h = m = -7;
+    assert(!muse_settings_alarm_rung_load(&y, &d, &h, &m));
+    assert(y == -7 && d == -7 && h == -7 && m == -7);
+    alarm_rung_restore();
+    assert(s_alarm_last_rung_year == -1);
+    assert(!alarm_rung_today(mk_date(2026, 11, 6, 8, 0)));
+
+    printf("alarm rung nvs roundtrip OK\n");
     return 0;
 }
 """

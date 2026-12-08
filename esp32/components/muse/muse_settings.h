@@ -102,9 +102,16 @@ void muse_settings_set_alarm_on(bool on);
  * so a deep-sleep boot can tell "today's alarm already rang" from "the
  * countdown woke us" (2026-12-06, P1 of the countdown-NVS review: the
  * RAM-only stamp was lost across deep sleep, so a countdown due in the
- * afternoon rang as ALARM 07:00 first). year is tm_year-style
- * (year - 1900), yday is tm_yday, hour/minute the alarm's HH:MM at the
- * ring. A console test ring never writes it. */
+ * afternoon rang as ALARM 07:00 first). `year` is the full year (e.g.
+ * 2026) and `yday` the full tm_yday (0-365); hour/minute the alarm's
+ * HH:MM at the ring. The blob is 6 bytes, little-endian: year u16,
+ * yday u16, hour u8, minute u8 (layout fixed 2026-12-07: the first
+ * 4-byte form kept year and yday in one byte each, so its yday
+ * truncated past Sep 13 and its year was tm_year -- a restored stamp
+ * never matched. Load rejects any record that is not 6 bytes, so a
+ * device that wrote the old form simply has no stamp until the next
+ * real ring overwrites it in the new form). A console test ring
+ * never writes it. */
 void muse_settings_alarm_rung_save(int year, int yday, int hour, int min);
 bool muse_settings_alarm_rung_load(int *year, int *yday, int *hour, int *min);
 void muse_settings_set_alarm_hour(int hour);

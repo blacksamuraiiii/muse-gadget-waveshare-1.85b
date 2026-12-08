@@ -550,8 +550,10 @@ static void alarm_start_kind(const char *why, bool is_countdown)
      * user moved the alarm later today". A console test ring
      * (">alarm.test", why == "console") stamps nothing: it is not a
      * real ring, and stamping it swallowed the day's real alarm.
-     * Memory only: a reboot loses it (plan §1.5). If the clock cannot be
-     * read the stamp is left alone and the arm behaves as before. */
+     * Persisted as well (P1, 2026-12-06): the stamp is written to NVS
+     * with the ring, so a deep-sleep boot restores it. If the clock
+     * cannot be read the stamp is left alone and the arm behaves as
+     * before. */
     if (!is_countdown && (why == NULL || strcmp(why, "console") != 0)) {
         time_t now;
         if (muse_rtc_now(&now)) {
@@ -564,7 +566,7 @@ static void alarm_start_kind(const char *why, bool is_countdown)
             /* Persist it too (P1, 2026-12-06): a deep-sleep boot must be
              * able to tell that today's alarm already rang, or a countdown
              * due later the same day is misread as the alarm. */
-            muse_settings_alarm_rung_save(lt.tm_year, lt.tm_yday,
+            muse_settings_alarm_rung_save(lt.tm_year + 1900, lt.tm_yday,
                                           s_alarm_last_rung_h,
                                           s_alarm_last_rung_m);
         }
