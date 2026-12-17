@@ -1,0 +1,21 @@
+# systemd 部署示例：放到 /etc/systemd/system/asr-gateway.service
+# 前置：代码放 /opt/asr-gateway，venv 里装好 sherpa-onnx，
+#       /opt/asr-gateway/.env 填好（权限 600），模型放 /opt/asr-gateway/models/
+[Unit]
+Description=Maomao ASR gateway (X-ASR + rule correction)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/asr-gateway
+EnvironmentFile=/opt/asr-gateway/.env
+Environment=MODEL_DIR=/opt/asr-gateway/models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03
+Environment=HOTWORDS_FILE=/opt/asr-gateway/hotwords.txt
+Environment=CORRECTIONS_FILE=/opt/asr-gateway/corrections.txt
+ExecStart=/opt/asr-gateway/.venv/bin/python3 /opt/asr-gateway/gateway.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

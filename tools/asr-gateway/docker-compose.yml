@@ -1,0 +1,16 @@
+# 部署：cp .env.example .env 并填好，再 docker compose up -d --build
+services:
+  asr-gateway:
+    build: .
+    container_name: asr-gateway
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # 只绑本机回环，对外走现有反代/TLS（口径由用户定，见 README）
+      - "127.0.0.1:8766:8766"
+    volumes:
+      # 模型目录：把解压好的模型放进 ./models/ 下（见 README 下模型一步）
+      - ./models:/models:ro
+      # 热词/纠错表改完不用重建镜像，网关按 mtime 热加载
+      - ./hotwords.txt:/app/hotwords.txt:ro
+      - ./corrections.txt:/app/corrections.txt:ro
