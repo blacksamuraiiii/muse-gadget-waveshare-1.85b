@@ -1501,7 +1501,9 @@ static void send_chat(const char *text, const char *modality, bool spoken)
     s_turn.phase = P_WAIT_REPLY;
 }
 
-static void post_chat(const char *text)
+/* heard_caption: show the transcript on screen. The local ASR path passes
+ * false -- the text goes to Muse without being printed on the face. */
+static void post_chat(const char *text, bool heard_caption)
 {
     if (s_turn.chat_posted) {
         return;
@@ -1517,7 +1519,9 @@ static void post_chat(const char *text)
         return;
     }
     ESP_LOGI(TAG, "heard: \"%s\"", text);
-    emit(MUSE_HATCH_EV_HEARD, text);
+    if (heard_caption) {
+        emit(MUSE_HATCH_EV_HEARD, text);
+    }
     send_chat(text, "text", true);
 }
 
@@ -1703,7 +1707,7 @@ static void asr_deliver(void)
             turn_fail("DIDN'T CATCH THAT");
             return;
         }
-        post_chat(text);
+        post_chat(text, false);
         return;
     }
     ESP_LOGW(TAG, "asr unavailable (%s): falling back to a Muse voice note", err);
@@ -1773,7 +1777,7 @@ static void on_dictation_line(cJSON *line)
                  text ? text : "");
         s_turn.partial[0] = '\0';
         if (s_turn.end_sent) {
-            post_chat(heard);
+            post_chat(heard, true);
         } else {
             /* A mid-utterance segment; the rest follows. */
             strlcpy(s_turn.committed, heard, sizeof(s_turn.committed));
@@ -1798,7 +1802,7 @@ static void on_dictation_end(bool ok)
     }
     char heard[1024];
     snprintf(heard, sizeof(heard), "%s%s%s", s_turn.committed, s_turn.committed[0] ? " " : "", s_turn.partial);
-    post_chat(heard);
+    post_chat(heard, true);
 }
 
 /* ---- Turn: reply ---- */
