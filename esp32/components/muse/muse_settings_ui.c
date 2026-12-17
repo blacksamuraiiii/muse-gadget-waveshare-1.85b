@@ -98,7 +98,7 @@ static char s_join_ssid[MUSE_SSID_MAX + 1];
 static lv_obj_t *s_hatch_status, *s_hatch_host, *s_hatch_vm, *s_hatch_token, *s_hatch_sdk_token;
 /* Speech service rows: the values live in NVS, this is the display side. The
  * status line is the probe's answer, never the configuration. */
-static lv_obj_t *s_sp_url, *s_sp_voice, *s_sp_key, *s_sp_rate, *s_sp_status;
+static lv_obj_t *s_sp_url, *s_sp_voice, *s_sp_key, *s_sp_rate, *s_sp_asr, *s_sp_status;
 static lv_obj_t *s_link_status, *s_link_reset_lbl;
 static int64_t s_link_reset_armed_us;
 static int64_t s_sdk_token_bad_us;   /* when an invalid SDK token was entered */
@@ -898,8 +898,8 @@ static void on_sp_url(lv_event_t *e)
     speech_fields(u, sizeof(u), v, sizeof(v), k, sizeof(k), r, sizeof(r));
     char host[MUSE_SPEECH_URL_MAX + 1] = {0};
     speech_host(u, host, sizeof(host));
-    open_text("TTS server", host, false, MUSE_SPEECH_URL_MAX,
-              "Host only, e.g. tts.example.com; empty uses the build", on_sp_url_done, s_speech);
+    open_text("Voice server", host, false, MUSE_SPEECH_URL_MAX,
+              "Host only, e.g. voice.example.com; empty uses the build", on_sp_url_done, s_speech);
 }
 
 static void on_sp_voice(lv_event_t *e)
@@ -1040,6 +1040,11 @@ static void on_sp_test(lv_event_t *e)
 {
     (void)e;
     muse_speech_test();
+}
+
+static void on_sp_asr(lv_event_t *e)
+{
+    muse_settings_set_asr(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static void on_hatch_token_done(const char *text)
@@ -1296,22 +1301,26 @@ static void on_ble_forget(lv_event_t *e)
     muse_ble_forget_all();
 }
 
-/* TTS: the speech service this build talks to. Kept off the MUSE page because
- * it is a separate service with its own host, voice and shared secret. */
+/* Voice: the speech service this build talks to (reply TTS and local ASR).
+ * Kept off the MUSE page because it is a separate service with its own host,
+ * voice and shared secret. */
 static void build_speech_page(lv_obj_t *tile)
 {
     lv_obj_t *list;
-    s_speech = page(tile, "TTS", true, &list);
+    s_speech = page(tile, "Voice", true, &list);
     row(list, NULL, "Server", &s_sp_url, on_sp_url, NULL);
     row(list, NULL, "Voice", &s_sp_voice, on_sp_voice, NULL);
     row(list, NULL, "Auth key", &s_sp_key, on_sp_key, NULL);
     row(list, NULL, "Rate", &s_sp_rate, on_sp_rate, NULL);
+    s_sp_asr = switch_row(list, "Local ASR", muse_settings_asr(), on_sp_asr);
     s_sp_status = note(list, "");
     button(list, "Test connection", MUSE_THEME_ACCENT, on_sp_test, NULL);
     note(list, "Replies are spoken by this service. Server is a host only, the "
                "key is sent as k=..., and the rate uses the service's own unit "
                "(+8% by default, not a multiplier). Empty fields fall back to "
-               "what this build was compiled with.");
+               "what this build was compiled with. With Local ASR on, speech is "
+               "transcribed by /asr on this server and the text goes to Muse; "
+               "off sends the voice note to Muse to transcribe.");
     refresh_speech_rows();
     /* Ask on entry: the point of the status line is that it is measured, and a
      * page that only answers after a tap would still show "Not tested" as the
@@ -1748,7 +1757,7 @@ static void build_home(lv_obj_t *tile)
     lv_obj_set_style_max_width(s_home_clock, 168, 0);
     row(list, LV_SYMBOL_WIFI, "Wi-Fi", &s_home_wifi, on_nav, (void *)&WIFI);
     row(list, LV_SYMBOL_HOME, "Muse", &s_home_hatch, on_nav, (void *)&HATCH);
-    row(list, LV_SYMBOL_AUDIO, "TTS", &s_home_speech, on_nav, (void *)&SPEECH);
+    row(list, LV_SYMBOL_AUDIO, "Voice", &s_home_speech, on_nav, (void *)&SPEECH);
     row(list, LV_SYMBOL_BLUETOOTH, "Bluetooth", &s_home_ble, on_nav, (void *)&BLE);
     row(list, LV_SYMBOL_VOLUME_MAX, "Sound", &s_home_sound, on_nav, (void *)&SOUND);
     row(list, LV_SYMBOL_EYE_CLOSE, "Sleep", &s_home_sleep, on_nav, (void *)&SLEEP);

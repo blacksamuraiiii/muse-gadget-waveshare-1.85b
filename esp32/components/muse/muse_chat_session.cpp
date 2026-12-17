@@ -142,6 +142,11 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 #define VOICE_NOTE 1
 #define NOTE_MAX_BYTES (MIC_RATE * 2 * 20) /* 20 s of 16 kHz PCM; Muse stops at 15 */
 #define NOTE_PART_BYTES (DICT_CHUNK_BYTES / 4 * 3)   /* staged PCM that base64s to one body chunk */
+/* Local ASR gateway: the whole take is uploaded as one 16 kHz PCM POST after
+ * release (muse_voice.c holds at most 15 s). The cap mirrors MAX_SECS there. */
+#define ASR_MAX_BYTES (MIC_RATE * 2 * 15)
+#define ASR_HTTP_TIMEOUT_MS 15000
+#define ASR_RESP_MAX 4096
 
 #define MAX_MSGS 8
 
@@ -288,10 +293,12 @@ struct turn_t {
     phase_t phase;
     uint32_t gen;
     bool text;               /* typed at the console: the reply goes there, unspoken */
+    bool asr;                /* voice turn: local ASR gateway instead of a voice note */
     bool end_requested, end_sent, chat_posted, acked;
     int64_t dict_id, chat_id;
     int64_t start_us, end_sent_us, chat_us, last_event_us, last_content_us;
     uint64_t sent24;         /* 24 kHz frames sent to dictation */
+    size_t asr_len;          /* bytes captured into s_asr_pcm */
     resampler_t up;
     uint8_t *chunk;          /* DICT_CHUNK_BYTES, plus the note's tail */
     size_t chunk_len;
@@ -341,6 +348,7 @@ static bool open_note(void);
 static void log_marks(void);
 static int16_t *s_pcm;       /* MINIMP3_MAX_SAMPLES_PER_FRAME */
 static int16_t *s_pcm16;     /* resampled output */
+static uint8_t *s_asr_pcm;   /* ASR_MAX_BYTES: one full 16 kHz take for /asr */
 static int64_t s_last_seq;
 
 static int64_t now_us(void)
@@ -1187,6 +1195,8 @@ static void turn_finish(void)
     s_turn.dict_id = s_turn.chat_id = 0;
     s_turn.tts_msg = -1;
     s_turn.silent = false;
+    s_turn.asr = false;
+    s_turn.asr_len = 0;
     s_turn.mp3_len = 0;
 }
 
@@ -1274,6 +1284,16 @@ static bool turn_start(uint32_t gen, bool text)
 static void turn_begin(uint32_t gen)
 {
     if (!turn_start(gen, false)) {
+        return;
+    }
+    s_turn.asr = muse_settings_asr();
+    if (s_turn.asr) {
+        if (!s_asr_pcm) {
+            turn_fail("ASR OUT OF MEMORY");
+            return;
+        }
+        s_turn.asr_len = 0;
+        s_turn.phase = P_LISTEN;
         return;
     }
     if (VOICE_NOTE) {
@@ -1499,6 +1519,227 @@ static void post_chat(const char *text)
     ESP_LOGI(TAG, "heard: \"%s\"", text);
     emit(MUSE_HATCH_EV_HEARD, text);
     send_chat(text, "text", true);
+}
+
+/* ---- Turn: local ASR ---- */
+
+/* /asr on the same speech server the replies use: the stored host (or the
+ * compiled TTS endpoint when the host field is empty), with the shared key as
+ * k=. The device sends 16 kHz PCM, so X-Sample-Rate says 16000. */
+static bool asr_gateway_url(char *out, size_t cap)
+{
+    char url[MUSE_SPEECH_URL_MAX + 1] = {0}, voice[MUSE_SPEECH_VOICE_MAX + 1] = {0};
+    char key[MUSE_SPEECH_KEY_MAX + 1] = {0}, rate[MUSE_SPEECH_RATE_MAX + 1] = {0};
+    muse_settings_speech(url, sizeof(url), voice, sizeof(voice), key, sizeof(key), rate, sizeof(rate));
+    char base[MUSE_SPEECH_URL_MAX + 16] = {0};
+    if (url[0]) {
+        if (strstr(url, "://")) {
+            strlcpy(base, url, sizeof(base));
+        } else {
+            strlcpy(base, "https://", sizeof(base));
+            strlcat(base, url, sizeof(base));
+        }
+    } else {
+        strlcpy(base, CONFIG_MUSE_TTS_URL, sizeof(base));
+        if (!key[0]) {
+            const char *q = strchr(base, '?');
+            const char *at = q ? strstr(q, "k=") : nullptr;
+            if (at) {
+                at += 2;
+                size_t n = strcspn(at, "&");
+                if (n >= sizeof(key)) {
+                    n = sizeof(key) - 1;
+                }
+                memcpy(key, at, n);
+                key[n] = '\0';
+            }
+        }
+    }
+    char *scheme = strstr(base, "://");
+    if (!scheme) {
+        return false;
+    }
+    char *host = scheme + 3;
+    char *cut = strpbrk(host, "/?#");
+    if (cut) {
+        *cut = '\0';
+    }
+    if (!host[0]) {
+        return false;
+    }
+    strlcpy(out, base, cap);
+    if (strlcat(out, "/asr", cap) >= cap) {
+        return false;
+    }
+    if (key[0]) {
+        size_t used = strlen(out);
+        if (used + 4 + strlen(key) >= cap) {
+            return false;
+        }
+        strlcat(out, "?k=", cap);
+        strlcat(out, key, cap);
+    }
+    return true;
+}
+
+static char s_asr_resp[ASR_RESP_MAX];
+static size_t s_asr_resp_len;
+
+static void asr_resp_sink(const uint8_t *data, size_t len, void *ctx)
+{
+    (void)ctx;
+    if (s_asr_resp_len + 1 >= sizeof(s_asr_resp)) {
+        return;
+    }
+    size_t room = sizeof(s_asr_resp) - 1 - s_asr_resp_len;
+    size_t n = len < room ? len : room;
+    memcpy(s_asr_resp + s_asr_resp_len, data, n);
+    s_asr_resp_len += n;
+    s_asr_resp[s_asr_resp_len] = '\0';
+}
+
+static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
+{
+    char url[MUSE_SPEECH_URL_MAX + MUSE_SPEECH_KEY_MAX + 32] = {0};
+    if (!asr_gateway_url(url, sizeof(url))) {
+        strlcpy(err, "ASR NOT SET UP", errcap);
+        return false;
+    }
+    s_asr_resp_len = 0;
+    s_asr_resp[0] = '\0';
+    const muse_tts_header_t hdrs[] = {
+        { "X-Sample-Rate", "16000" },
+    };
+    int status = 0;
+    int64_t t0 = esp_timer_get_time();
+    int r = muse_tts_post_raw(url, s_asr_pcm, s_turn.asr_len, ASR_HTTP_TIMEOUT_MS,
+                              hdrs, sizeof(hdrs) / sizeof(hdrs[0]), &status, asr_resp_sink, nullptr);
+    int ms = (int)((esp_timer_get_time() - t0) / 1000);
+    if (r != 1) {
+        if (r == 0) {
+            snprintf(err, errcap, "ASR HTTP %d", status);
+        } else if (r == -2) {
+            strlcpy(err, "ASR BUSY", errcap);
+        } else {
+            strlcpy(err, "ASR FAILED", errcap);
+        }
+        ESP_LOGW(TAG, "asr failed: %s (%d ms, %u bytes)", err, ms, (unsigned)s_turn.asr_len);
+        return false;
+    }
+    cJSON *root = cJSON_Parse(s_asr_resp);
+    const char *text = root ? cJSON_GetStringValue(cJSON_GetObjectItem(root, "text")) : nullptr;
+    if (!text) {
+        if (root) {
+            cJSON_Delete(root);
+        }
+        strlcpy(err, "ASR BAD REPLY", errcap);
+        ESP_LOGW(TAG, "asr bad reply (%u bytes, %d ms)", (unsigned)s_asr_resp_len, ms);
+        return false;
+    }
+    strlcpy(out, text, cap);
+    ESP_LOGI(TAG, "asr: %u bytes, %u chars, %d ms", (unsigned)s_turn.asr_len,
+             (unsigned)strlen(out), ms);
+    cJSON_Delete(root);
+    return true;
+}
+
+/* Sends the recorded take as a Muse voice note: the fallback when the ASR
+ * gateway cannot be reached, so the turn still lands instead of dropping the
+ * audio the speaker just gave. */
+static bool send_buffered_note(void)
+{
+    if (!s_turn.note || !open_note()) {
+        return false;
+    }
+    size_t off = 0;
+    while (off + 1 < s_turn.asr_len) {
+        size_t room = NOTE_PART_BYTES - s_turn.note_len;
+        room &= ~(size_t)1;
+        if (!room) {
+            return false;
+        }
+        size_t n = s_turn.asr_len - off;
+        if (n > room) {
+            n = room;
+        }
+        n &= ~(size_t)1;
+        if (!n) {
+            break;
+        }
+        memcpy(s_turn.note + s_turn.note_len, s_asr_pcm + off, n);
+        s_turn.note_len += n;
+        s_turn.pcm_bytes += n;
+        off += n;
+        bool last = off + 1 >= s_turn.asr_len;
+        if (s_turn.note_len == NOTE_PART_BYTES || last) {
+            if (!send_note_part(last)) {
+                return false;
+            }
+        }
+    }
+#if CONFIG_MUSE_RESEND_NOTES
+    s_turn.note_up = (true);   /* from here Muse may have the note, ack or not */
+#endif
+    s_turn.chat_posted = true;
+    s_turn.chat_us = s_turn.last_event_us = now_us();
+    s_turn.phase = P_WAIT_REPLY;
+    mark(M_SENT);
+    ESP_LOGI(TAG, "asr fallback: voice note %.2fs, %u byte request",
+             (double)(s_turn.asr_len / 2) / MIC_RATE, (unsigned)s_turn.body_sent);
+    return true;
+}
+
+static void asr_deliver(void)
+{
+    const uint32_t gen = s_turn.gen;
+    char text[1024] = {0};
+    char err[48] = {0};
+    bool ok = asr_transcribe(text, sizeof(text), err, sizeof(err));
+    if (gen != s_gen.load() || s_turn.phase != P_LISTEN) {
+        return;   /* cancelled or replaced while the upload was in flight */
+    }
+    if (ok) {
+        if (!text[0]) {
+            turn_fail("DIDN'T CATCH THAT");
+            return;
+        }
+        post_chat(text);
+        return;
+    }
+    ESP_LOGW(TAG, "asr unavailable (%s): falling back to a Muse voice note", err);
+    if (!send_buffered_note()) {
+        turn_fail("CAN'T REACH MUSE");
+    }
+}
+
+/* Collects the take from s_in; once the release landed, uploads it once. */
+static bool pump_asr(void)
+{
+    for (;;) {
+        size_t room = ASR_MAX_BYTES - s_turn.asr_len;
+        room &= ~(size_t)1;
+        if (!room) {
+            break;
+        }
+        size_t got = xStreamBufferReceive(s_in, s_asr_pcm + s_turn.asr_len, room, 0);
+        if (!got) {
+            break;
+        }
+        s_turn.asr_len += got;
+    }
+    if (!s_turn.end_requested || s_turn.end_sent) {
+        return true;
+    }
+    mark(M_RELEASE);
+    s_turn.asr_len &= ~(size_t)1;
+    double secs = (double)(s_turn.asr_len / 2) / MIC_RATE;
+    if (secs < 0.3) {
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    s_turn.end_sent = true;
+    asr_deliver();
+    return true;
 }
 
 /* A typed turn: the text goes straight to the chat. */
@@ -2533,7 +2774,7 @@ static void hatch_task(void *arg)
         }
         bool sent = true;
         if (s_turn.phase == P_LISTEN) {
-            sent = VOICE_NOTE ? record_note() : pump_mic();
+            sent = s_turn.asr ? pump_asr() : (VOICE_NOTE ? record_note() : pump_mic());
         }
         if (!sent) {
             drop_connection("send failed");
@@ -2613,6 +2854,10 @@ extern "C" void muse_hatch_start(void)
     s_turn.texts = static_cast<char *>(psram_alloc(MAX_MSGS * TEXT_MAX));   /* captions just stay untimed without it */
     s_pcm = static_cast<int16_t *>(psram_alloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t)));
     s_pcm16 = static_cast<int16_t *>(psram_alloc((MINIMP3_MAX_SAMPLES_PER_FRAME + 8) * sizeof(int16_t)));
+    s_asr_pcm = static_cast<uint8_t *>(psram_alloc(ASR_MAX_BYTES));
+    if (!s_asr_pcm) {
+        ESP_LOGW(TAG, "no PSRAM for the ASR buffer; Local ASR will fail");
+    }
     for (auto &s : s_streams) {
         s.line = static_cast<char *>(psram_alloc(NDJSON_LINE_MAX));
         s.cap = NDJSON_LINE_MAX;

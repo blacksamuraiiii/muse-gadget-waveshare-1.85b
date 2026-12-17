@@ -127,6 +127,25 @@ typedef void (*muse_tts_raw_sink_t)(const uint8_t *data, size_t len, void *ctx);
 int muse_tts_fetch_raw(const char *url, int timeout_ms,
                        muse_tts_raw_sink_t sink, void *ctx);
 
+/* One extra header for muse_tts_post_raw(). */
+typedef struct {
+    const char *name;
+    const char *value;
+} muse_tts_header_t;
+
+/* POST `body` over the same keep-alive speech connection the replies and the
+ * prewarm use, so a speech upload (the local ASR gateway) skips the 3.5-4.3 s
+ * TLS handshake the prewarm already paid. The response body goes to `sink`
+ * untouched. Result codes match muse_tts_fetch_raw(): 1 = HTTP 200, 0 = the
+ * endpoint answered another status (written to *status_out), -1 = transport
+ * failure, -2 = refused (another fetch holds the connection). Unlike
+ * fetch_raw(), this waits briefly for the lock because the turn's own prewarm
+ * may still be finishing. The method, post field and headers are restored
+ * before returning so the next reply fetch sees the client as before. */
+int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int timeout_ms,
+                      const muse_tts_header_t *headers, size_t nheaders, int *status_out,
+                      muse_tts_raw_sink_t sink, void *ctx);
+
 /* True when muse_tts_fetch_raw() would refuse (-2) right now: the reply
  * fetch, the prewarm probe or another raw fetch owns the connection.
  * For a UI thread that wants to know BEFORE it marks a one-shot retry

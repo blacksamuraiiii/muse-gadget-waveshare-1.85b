@@ -1076,6 +1076,13 @@ static bool held_due(void)
 }
 #endif
 
+/* What the face says once the finger is off: the local ASR gateway is working,
+ * or the voice note is on its way to Muse. */
+static const char *voice_send_caption(void)
+{
+    return muse_settings_asr() ? "TRANSCRIBING..." : "SENDING VOICE NOTE";
+}
+
 /*
  * After the release: the rest of the note goes to Hatch and the reply plays,
  * or if it can't go now it's saved to send later. Returns true if a press
@@ -1096,14 +1103,14 @@ static bool finish_note(void)
         if (s_live && !fed) {
             /* Hatch is behind (still connecting, say): the rest from the kept note. */
             muse_state_set_mode(MUSE_MODE_THINKING);
-            muse_state_set_caption("SENDING VOICE NOTE");
+            muse_state_set_caption("%s", voice_send_caption());
             fed = feed_rest(s_rec, s_rec_n, &s_sent, false) == FED;
             if (!fed) {
                 muse_hatch_turn_cancel();
             }
         }
         if (fed) {
-            interrupted = hatch_reply(&delivered, "SENDING VOICE NOTE");
+            interrupted = hatch_reply(&delivered, voice_send_caption());
         }
         if (delivered || interrupted) {
             drop_rec();
@@ -1124,7 +1131,7 @@ static bool finish_note(void)
 #endif
     muse_hatch_turn_end();   /* before the chirp, which takes ~90 ms */
     muse_audio_chirp(0);
-    return hatch_reply(&delivered, "SENDING VOICE NOTE");
+    return hatch_reply(&delivered, voice_send_caption());
 }
 
 /*

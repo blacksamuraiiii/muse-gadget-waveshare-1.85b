@@ -212,6 +212,11 @@ int muse_settings_mic_gain(void)
 {
     return 30;
 }
+
+bool muse_settings_asr(void)
+{
+    return false;
+}
 bool muse_wifi_connected(void)
 {
     return ready;

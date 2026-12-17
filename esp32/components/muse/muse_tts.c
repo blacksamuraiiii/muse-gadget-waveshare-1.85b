@@ -262,9 +262,6 @@ static struct {
 
 static esp_err_t on_http_data(esp_http_client_event_t *ev)
 {
-    if (s_prewarm) {
-        return ESP_OK;   /* the probe only wants the connection, not the body */
-    }
     if (s_raw_active && s_raw.fn) {
         /* A card fetch holds the client lock and is performing right now, so
          * this body is its: hand the bytes over untouched and keep the reply
@@ -275,6 +272,9 @@ static esp_err_t on_http_data(esp_http_client_event_t *ev)
             s_raw.fn((const uint8_t *)ev->data, (size_t)ev->data_len, s_raw.ctx);
         }
         return ESP_OK;
+    }
+    if (s_prewarm) {
+        return ESP_OK;   /* the probe only wants the connection, not the body */
     }
     if (ev->event_id == HTTP_EVENT_ON_HEADER || ev->event_id == HTTP_EVENT_ON_DATA) {
         if (s_short_wait && ev->client) {
@@ -502,6 +502,86 @@ int muse_tts_fetch_raw(const char *url, int timeout_ms,
      * three cases the next request starts from a new connection. A
      * successful fetch that a release caught still counts (its bytes were
      * already delivered to the sink). */
+    if (result != 1 || s_drop_pending) {
+        drop_client();
+        s_drop_pending = false;
+    }
+    client_lock_give();
+    return result;
+}
+
+int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int timeout_ms,
+                      const muse_tts_header_t *headers, size_t nheaders, int *status_out,
+                      muse_tts_raw_sink_t sink, void *ctx)
+{
+    if (status_out) {
+        *status_out = 0;
+    }
+    if (!sink || !url || (!body && body_len)) {
+        return -1;
+    }
+    if (!client_lock_get()) {
+        return -1;
+    }
+    /* The press opened this turn with muse_tts_prewarm(); its handshake may
+     * still be holding the lock when the finger comes off (the probe's own
+     * budget is 6 s, the measured cold handshake 3.5-4.3 s). Wait for it (the
+     * socket is what we are about to reuse), but don't queue behind a reply. */
+    if (xSemaphoreTake(s_client_lock, pdMS_TO_TICKS(7000)) != pdTRUE) {
+        return -2;
+    }
+    if (s_busy || s_raw_active) {
+        client_lock_give();
+        return -2;
+    }
+    if (s_drop_pending) {
+        drop_client();
+        s_drop_pending = false;
+    }
+    if (!ensure_client(url, timeout_ms)) {
+        client_lock_give();
+        return -1;
+    }
+    esp_http_client_set_timeout_ms(s_client, timeout_ms);
+    esp_http_client_set_method(s_client, HTTP_METHOD_POST);
+    esp_http_client_set_header(s_client, "Content-Type", "application/octet-stream");
+    for (size_t i = 0; i < nheaders; i++) {
+        if (headers[i].name && headers[i].value) {
+            esp_http_client_set_header(s_client, headers[i].name, headers[i].value);
+        }
+    }
+    esp_http_client_set_post_field(s_client, body, (int)body_len);
+    s_raw.fn = sink;
+    s_raw.ctx = ctx;
+    s_raw_active = true;
+    esp_err_t err = esp_http_client_perform(s_client);
+    int status = esp_http_client_get_status_code(s_client);
+    if (status_out) {
+        *status_out = status;
+    }
+    s_raw_active = false;
+    s_raw.fn = NULL;
+    s_raw.ctx = NULL;
+    /* Put the shared client back in the shape the reply fetches expect. */
+    esp_http_client_delete_header(s_client, "Content-Type");
+    for (size_t i = 0; i < nheaders; i++) {
+        if (headers[i].name) {
+            esp_http_client_delete_header(s_client, headers[i].name);
+        }
+    }
+    esp_http_client_set_post_field(s_client, NULL, 0);
+    esp_http_client_set_method(s_client, HTTP_METHOD_GET);
+    int result;
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "post failed: %s", esp_err_to_name(err));
+        result = -1;
+    } else if (status != 200) {
+        ESP_LOGW(TAG, "post answered %d", status);
+        result = 0;
+    } else {
+        s_client_last_us = esp_timer_get_time();
+        result = 1;
+    }
     if (result != 1 || s_drop_pending) {
         drop_client();
         s_drop_pending = false;

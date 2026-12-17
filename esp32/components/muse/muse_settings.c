@@ -49,6 +49,8 @@ static struct {
     char sp_voice[MUSE_SPEECH_VOICE_MAX + 1];
     char sp_key[MUSE_SPEECH_KEY_MAX + 1];
     char sp_rate[MUSE_SPEECH_RATE_MAX + 1];
+    /* Local ASR gateway (/asr on the speech server) instead of Muse dictation. */
+    bool asr_on;
     /* The alarm, local time. Off arms no wake source at all.
      * alarm_days repeats it: bit0 = Sunday .. bit6 = Saturday, 0 = once (rings
      * once, then turns itself off), 0x7F = every day. The default is every day
@@ -169,6 +171,9 @@ esp_err_t muse_settings_init(void)
     load_str("sp_voice", s.sp_voice, sizeof(s.sp_voice));
     load_str("sp_key", s.sp_key, sizeof(s.sp_key));
     load_str("sp_rate", s.sp_rate, sizeof(s.sp_rate));
+    if (nvs_get_u8(s_nvs, "asr_on", &b) == ESP_OK) {
+        s.asr_on = b;
+    }
 
     s.volume = clampi(s.volume, 0, 100);
     s.mic_gain = clampi(s.mic_gain, 0, MUSE_MIC_GAIN_MAX);
@@ -182,9 +187,10 @@ esp_err_t muse_settings_init(void)
              s.proxy ? "on" : "off", s.proxy ? (s.endpoint == MUSE_ENDPOINT_RELAY_2 ? " (relay 2)" : " (relay 1)") : "",
              s.alarm_h, s.alarm_m, s.alarm_on ? "on" : "off",
              s.alarm_days, s.token[0] ? "token set" : "no token");
-    ESP_LOGI(TAG, "speech: %s, voice %s, key %s, rate %s",
+    ESP_LOGI(TAG, "speech: %s, voice %s, key %s, rate %s, local asr %s",
              s.sp_url[0] ? "set" : "from build", s.sp_voice[0] ? "set" : "-",
-             s.sp_key[0] ? "set" : "-", s.sp_rate[0] ? s.sp_rate : "-");
+             s.sp_key[0] ? "set" : "-", s.sp_rate[0] ? s.sp_rate : "-",
+             s.asr_on ? "on" : "off");
     return ESP_OK;
 }
 
@@ -485,6 +491,18 @@ void muse_settings_set_speech(const char *url, const char *voice, const char *ke
         save_str("sp_key", s.sp_key);
         save_str("sp_rate", s.sp_rate);
     });
+    notify(MUSE_SETTING_SPEECH);
+}
+
+bool muse_settings_asr(void)
+{
+    return s.asr_on;
+}
+
+void muse_settings_set_asr(bool on)
+{
+    s.asr_on = on;
+    save_u8("asr_on", on);
     notify(MUSE_SETTING_SPEECH);
 }
 
