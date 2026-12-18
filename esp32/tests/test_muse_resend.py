@@ -148,7 +148,13 @@ class ResendWiring(unittest.TestCase):
         chat_end = chat_end[:chat_end.index('break;')]
         self.assertLess(chat_end.index('s_turn.note_status = s->status;'),
                         chat_end.index('turn_fail("MUSE DIDN\'T TAKE IT");'))
-        self.assertIn('ev.fail = muse_resend_failure(s_turn.note_status, s_turn.note_up);', session)
+        # An ASR turn that already posted its transcript reports "Muse may
+        # have it" so a late error cannot make the voice task resend the
+        # recording as a second turn (M-3); the note path keeps the status
+        # verdict.
+        self.assertIn('s_turn.asr && s_turn.chat_posted', session)
+        self.assertIn('? MUSE_CHAT_FAIL_UNKNOWN', session)
+        self.assertIn('muse_resend_failure(s_turn.note_status, s_turn.note_up);', session)
         # A new turn forgets the last one's failure; turn_start zeroes the turn.
         begin = session[session.index('extern "C" void muse_hatch_turn_begin(void)'):]
         self.assertIn('s_last_fail = MUSE_CHAT_FAIL_NONE;', begin[:begin.index('}')])

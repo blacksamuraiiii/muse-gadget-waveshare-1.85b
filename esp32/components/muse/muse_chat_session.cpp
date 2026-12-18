@@ -145,7 +145,9 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 /* Local ASR gateway: the whole take is uploaded as one 16 kHz PCM POST after
  * release (muse_voice.c holds at most 15 s). The cap mirrors MAX_SECS there. */
 #define ASR_MAX_BYTES (MIC_RATE * 2 * 15)
-#define ASR_HTTP_TIMEOUT_MS 15000
+/* The design value (Phase 2 doc: 8 s). It is the whole upload wait on the
+ * hatch task, so a dead gateway blocks turns for this long at most. */
+#define ASR_HTTP_TIMEOUT_MS 8000
 #define ASR_RESP_MAX 4096
 
 #define MAX_MSGS 8
@@ -403,7 +405,13 @@ static void emit(muse_hatch_ev_t type, const char *text)
     }
 #if CONFIG_MUSE_RESEND_NOTES
     if (type == MUSE_HATCH_EV_ERROR) {
-        ev.fail = muse_resend_failure(s_turn.note_status, s_turn.note_up);
+        /* An ASR turn that already posted its transcript has put words in
+         * Muse's hands; the kept recording is not what was sent, so a later
+         * error must not make the voice task resend the audio (M-3, 1.6a
+         * review: the old RETRY verdict duplicated the turn). */
+        ev.fail = (s_turn.asr && s_turn.chat_posted)
+                      ? MUSE_CHAT_FAIL_UNKNOWN
+                      : muse_resend_failure(s_turn.note_status, s_turn.note_up);
     }
 #endif
     /* Captions are lossy; the end of a turn, and whether the note got there, must get through. */
@@ -1286,12 +1294,14 @@ static void turn_begin(uint32_t gen)
     if (!turn_start(gen, false)) {
         return;
     }
-    s_turn.asr = muse_settings_asr();
+    const bool want_asr = muse_settings_asr();
+    s_turn.asr = want_asr && s_asr_pcm;
+    if (want_asr && !s_asr_pcm) {
+        /* No buffer to collect the take: a voice note is still a turn
+         * (1.6a review, Minor: this used to fail the turn outright). */
+        ESP_LOGW(TAG, "no ASR buffer: falling back to a voice note");
+    }
     if (s_turn.asr) {
-        if (!s_asr_pcm) {
-            turn_fail("ASR OUT OF MEMORY");
-            return;
-        }
         s_turn.asr_len = 0;
         s_turn.phase = P_LISTEN;
         return;
@@ -1545,18 +1555,21 @@ static bool asr_gateway_url(char *out, size_t cap)
         }
     } else {
         strlcpy(base, CONFIG_MUSE_TTS_URL, sizeof(base));
-        if (!key[0]) {
-            const char *q = strchr(base, '?');
-            const char *at = q ? strstr(q, "k=") : nullptr;
-            if (at) {
-                at += 2;
-                size_t n = strcspn(at, "&");
-                if (n >= sizeof(key)) {
-                    n = sizeof(key) - 1;
-                }
-                memcpy(key, at, n);
-                key[n] = '\0';
+    }
+    if (!key[0]) {
+        /* The settings page promises the compiled endpoint as the fallback
+         * key too: a custom host with an empty key still needs the shared k=
+         * (1.6a review, Minor). */
+        const char *q = strchr(CONFIG_MUSE_TTS_URL, '?');
+        const char *at = q ? strstr(q, "k=") : nullptr;
+        if (at) {
+            at += 2;
+            size_t n = strcspn(at, "&");
+            if (n >= sizeof(key)) {
+                n = sizeof(key) - 1;
             }
+            memcpy(key, at, n);
+            key[n] = '\0';
         }
     }
     char *scheme = strstr(base, "://");
@@ -1588,18 +1601,23 @@ static bool asr_gateway_url(char *out, size_t cap)
 
 static char s_asr_resp[ASR_RESP_MAX];
 static size_t s_asr_resp_len;
+static bool s_asr_resp_overflow;
 
 static void asr_resp_sink(const uint8_t *data, size_t len, void *ctx)
 {
     (void)ctx;
-    if (s_asr_resp_len + 1 >= sizeof(s_asr_resp)) {
-        return;
-    }
-    size_t room = sizeof(s_asr_resp) - 1 - s_asr_resp_len;
+    size_t room = s_asr_resp_len + 1 < sizeof(s_asr_resp)
+                      ? sizeof(s_asr_resp) - 1 - s_asr_resp_len
+                      : 0;
     size_t n = len < room ? len : room;
-    memcpy(s_asr_resp + s_asr_resp_len, data, n);
-    s_asr_resp_len += n;
-    s_asr_resp[s_asr_resp_len] = '\0';
+    if (n) {
+        memcpy(s_asr_resp + s_asr_resp_len, data, n);
+        s_asr_resp_len += n;
+        s_asr_resp[s_asr_resp_len] = '\0';
+    }
+    if (n < len) {
+        s_asr_resp_overflow = true;   /* say so instead of parsing a cut JSON */
+    }
 }
 
 static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
@@ -1611,6 +1629,7 @@ static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
     }
     s_asr_resp_len = 0;
     s_asr_resp[0] = '\0';
+    s_asr_resp_overflow = false;
     const muse_tts_header_t hdrs[] = {
         { "X-Sample-Rate", "16000" },
     };
@@ -1628,6 +1647,11 @@ static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
             strlcpy(err, "ASR FAILED", errcap);
         }
         ESP_LOGW(TAG, "asr failed: %s (%d ms, %u bytes)", err, ms, (unsigned)s_turn.asr_len);
+        return false;
+    }
+    if (s_asr_resp_overflow) {
+        strlcpy(err, "ASR REPLY TOO LONG", errcap);
+        ESP_LOGW(TAG, "asr reply cut at %u bytes", (unsigned)s_asr_resp_len);
         return false;
     }
     cJSON *root = cJSON_Parse(s_asr_resp);

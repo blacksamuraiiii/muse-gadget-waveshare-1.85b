@@ -525,10 +525,17 @@ int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int ti
     }
     /* The press opened this turn with muse_tts_prewarm(); its handshake may
      * still be holding the lock when the finger comes off (the probe's own
-     * budget is 6 s, the measured cold handshake 3.5-4.3 s). Wait for it (the
-     * socket is what we are about to reuse), but don't queue behind a reply. */
-    if (xSemaphoreTake(s_client_lock, pdMS_TO_TICKS(7000)) != pdTRUE) {
-        return -2;
+     * budget is 6 s, the measured cold handshake 3.5-4.3 s). Wait for the probe
+     * (the socket is what we are about to reuse), but refuse at once when a
+     * reply or a card fetch holds the line: waiting on those is exactly the
+     * queue-behind-a-reply the contract forbids (M-2, 1.6a review). */
+    if (xSemaphoreTake(s_client_lock, 0) != pdTRUE) {
+        if (!(s_prewarm || s_prewarm_task) || s_busy || s_raw_active) {
+            return -2;
+        }
+        if (xSemaphoreTake(s_client_lock, pdMS_TO_TICKS(7000)) != pdTRUE) {
+            return -2;
+        }
     }
     if (s_busy || s_raw_active) {
         client_lock_give();
@@ -544,24 +551,38 @@ int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int ti
     }
     esp_http_client_set_timeout_ms(s_client, timeout_ms);
     esp_http_client_set_method(s_client, HTTP_METHOD_POST);
-    esp_http_client_set_header(s_client, "Content-Type", "application/octet-stream");
-    for (size_t i = 0; i < nheaders; i++) {
-        if (headers[i].name && headers[i].value) {
-            esp_http_client_set_header(s_client, headers[i].name, headers[i].value);
+    bool header_ok =
+        esp_http_client_set_header(s_client, "Content-Type", "application/octet-stream") == ESP_OK;
+    for (size_t i = 0; header_ok && i < nheaders; i++) {
+        if (headers[i].name && headers[i].value &&
+            esp_http_client_set_header(s_client, headers[i].name, headers[i].value) != ESP_OK) {
+            header_ok = false;
         }
     }
-    esp_http_client_set_post_field(s_client, body, (int)body_len);
-    s_raw.fn = sink;
-    s_raw.ctx = ctx;
-    s_raw_active = true;
-    esp_err_t err = esp_http_client_perform(s_client);
-    int status = esp_http_client_get_status_code(s_client);
+    esp_err_t err = ESP_OK;
+    int status = 0;
+    bool performed = false;
+    if (!header_ok) {
+        /* Don't perform a request with headers missing: the ASR gateway would
+         * answer 200 to a body without X-Sample-Rate and return a garbled
+         * transcript instead of failing (1.6a review, Minor). */
+        ESP_LOGW(TAG, "post: header not set");
+        err = ESP_FAIL;
+    } else {
+        esp_http_client_set_post_field(s_client, body, (int)body_len);
+        s_raw.fn = sink;
+        s_raw.ctx = ctx;
+        s_raw_active = true;
+        err = esp_http_client_perform(s_client);
+        status = esp_http_client_get_status_code(s_client);
+        s_raw_active = false;
+        s_raw.fn = NULL;
+        s_raw.ctx = NULL;
+        performed = true;
+    }
     if (status_out) {
         *status_out = status;
     }
-    s_raw_active = false;
-    s_raw.fn = NULL;
-    s_raw.ctx = NULL;
     /* Put the shared client back in the shape the reply fetches expect. */
     esp_http_client_delete_header(s_client, "Content-Type");
     for (size_t i = 0; i < nheaders; i++) {
@@ -582,7 +603,12 @@ int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int ti
         s_client_last_us = esp_timer_get_time();
         result = 1;
     }
-    if (result != 1 || s_drop_pending) {
+    /* A non-200 answer was still read to the end, so its keep-alive socket is
+     * reusable (the prewarm probe relies on the same fact); only a performed
+     * request that failed on transport retires it. Dropping on an ASR 4xx/5xx
+     * made the next reply's first chunk pay a fresh 3.5-4.3 s handshake
+     * (1.6a review, Minor). */
+    if ((result == -1 && performed) || s_drop_pending) {
         drop_client();
         s_drop_pending = false;
     }
