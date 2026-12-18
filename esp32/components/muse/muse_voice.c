@@ -1076,11 +1076,12 @@ static bool held_due(void)
 }
 #endif
 
-/* What the face says once the finger is off: the local ASR gateway is working,
- * or the voice note is on its way to Muse. */
+/* What the face says once the finger is off. Same caption whether the take
+ * goes to the local ASR gateway or to Muse as a voice note: the mode line
+ * above the face already says THINKING. */
 static const char *voice_send_caption(void)
 {
-    return muse_settings_asr() ? "TRANSCRIBING..." : "SENDING VOICE NOTE";
+    return "SENDING VOICE NOTE";
 }
 
 /*
