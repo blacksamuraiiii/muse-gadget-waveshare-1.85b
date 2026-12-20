@@ -74,7 +74,7 @@ bool muse_pet_model_valid(const muse_pet_model_t *s)
            s->jiaobei_streak <= MUSE_PET_JIAOBEI_LEDGER_MAX &&
            s->jiaobei_last <= 3 &&
            s->tracing_day >= -1 &&
-           s->tracing_mask < (1u << MUSE_PET_TRACING_CHARS) &&
+           s->tracing_mask < (1ULL << MUSE_PET_TRACING_CHARS) &&
            s->luckywheel_day >= -1 &&
            /* Structural bound only (MUSE_PET_LUCKYWHEEL_LEDGER_MAX):
             * same B2 reasoning as the 掷圣杯 ledger above. */
@@ -201,14 +201,14 @@ static void tracing_roll(muse_pet_model_t *s, int32_t day)
 }
 
 void muse_pet_tracing_today(const muse_pet_model_t *s, int64_t now,
-                           uint32_t *paid_mask)
+                           uint64_t *paid_mask)
 {
     bool calibrated = false;
     int32_t day = muse_pet_day(now, &calibrated);
     (void)calibrated; /* the ledger is day-based only, see tracing_roll() */
     if (paid_mask) {
         bool same_day = s->tracing_day != -1 && s->tracing_day == day;
-        *paid_mask = same_day ? s->tracing_mask : 0;
+        *paid_mask = same_day ? s->tracing_mask : 0ULL;
     }
 }
 
@@ -548,7 +548,7 @@ muse_pet_result_t muse_pet_model_apply(muse_pet_model_t *s, muse_pet_action_t ac
             return PET_BUSY;
         }
         tracing_roll(s, day);
-        uint32_t bit = 1u << (uint32_t)arg;
+        uint64_t bit = 1ULL << (uint32_t)arg;
         if ((s->tracing_mask & bit) != 0) {
             return PET_CAP; /* this character already paid today */
         }

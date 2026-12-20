@@ -466,10 +466,10 @@ static void refresh_coins(lv_obj_t *coins_label)
 }
 
 /* Today's paid mask from the snapshot (0 when there is none). */
-static uint32_t paid_today(void)
+static uint64_t paid_today(void)
 {
     muse_pet_model_t snap;
-    uint32_t paid = 0;
+    uint64_t paid = 0;
     if (muse_pet_snapshot(&snap)) {
         muse_pet_tracing_today(&snap, time(NULL), &paid);
     }
@@ -556,7 +556,7 @@ void muse_tracing_ui_refresh_phases(void)
     if (!s_phases_page) {
         return;
     }
-    uint32_t paid = paid_today();
+    uint64_t paid = paid_today();
     refresh_coins(s_phases_coins);
     for (int p = 0; p < (int)MUSE_TRACING_PHASES; p++) {
         if (!s_phases_glyphs[p]) {
@@ -565,9 +565,9 @@ void muse_tracing_ui_refresh_phases(void)
         /* A 期 turns gold only when all ten of its characters paid
          * today (the same "all done" rule as the list page's
          * per-character gold, one level up). The mask's ten bits for
-         * 期 p are (0x3FFu << (p * 10)). */
-        uint32_t bits =
-            (0x3FFu << ((uint32_t)p * MUSE_TRACING_CHARS_PER_PHASE));
+         * 期 p are (0x3FF << (p * 10)). */
+        uint64_t bits =
+            (0x3FFULL << ((uint32_t)p * MUSE_TRACING_CHARS_PER_PHASE));
         lv_obj_set_style_text_color(
             s_phases_glyphs[p],
             lv_color_hex((paid & bits) == bits ? MUSE_THEME_GOLD
@@ -699,7 +699,7 @@ void muse_tracing_ui_refresh_list(void)
     if (!s_list_page) {
         return;
     }
-    uint32_t paid = paid_today();
+    uint64_t paid = paid_today();
     refresh_coins(s_list_coins);
     for (int local = 0; local < (int)MUSE_TRACING_CHARS_PER_PHASE; local++) {
         if (!s_list_glyphs[local]) {
@@ -710,7 +710,7 @@ void muse_tracing_ui_refresh_list(void)
         int idx = s_phase * (int)MUSE_TRACING_CHARS_PER_PHASE + local;
         lv_obj_set_style_text_color(
             s_list_glyphs[local],
-            lv_color_hex((paid & (1u << (uint32_t)idx)) != 0
+            lv_color_hex((paid & (1ULL << (uint32_t)idx)) != 0
                              ? MUSE_THEME_GOLD
                              : MUSE_THEME_TEXT),
             0);

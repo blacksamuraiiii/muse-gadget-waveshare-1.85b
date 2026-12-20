@@ -314,7 +314,7 @@ static void battery_text(char *buf, size_t n)
 
 static void refresh(void)
 {
-    char buf[160];
+    char buf[320];
     if (s_view == VIEW_LIST) {
         for (int i = 0; i < ITEM_COUNT; i++) {
             value_text(i, buf, sizeof(buf));

@@ -11,7 +11,7 @@ X-ASR 1.5% → 规则纠错 0.6%、称呼「毛毛」认对 13/36 → 33/36，
 - `POST /asr`：头 `Authorization: Bearer <ASR_TOKEN>`、
   `X-Sample-Rate: 24000`（板子现行采样率，默认 24000）；
   体为 PCM16 单声道原始音频，上限 60 秒超限截断。
-  返回 `{text, raw_text, asr_ms, truncated}`。
+  返回 `{ok, text, raw_text, asr_ms, truncated}`。
   板子只用 `text`；`raw_text` 供对照排障。
 - `GET /health`：模型/纠错配置状态，免鉴权。
 - `GET /recent`：Bearer 鉴权，最近 100 条识别记录（内存环形）。

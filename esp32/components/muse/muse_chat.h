@@ -113,6 +113,7 @@ typedef enum {
     MUSE_CHAT_FAIL_RETRY,     /* Muse never had all of it: worth sending again */
     MUSE_CHAT_FAIL_REFUSED,   /* Muse answered that it won't take it */
     MUSE_CHAT_FAIL_UNKNOWN,   /* all of it went up, unacknowledged: Muse may have it */
+    MUSE_CHAT_FAIL_DROP,      /* final no-content result (e.g. empty ASR): drop it, don't save */
 } muse_chat_fail_t;
 
 /*

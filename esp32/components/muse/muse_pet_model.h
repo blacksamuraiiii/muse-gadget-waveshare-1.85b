@@ -45,7 +45,7 @@
 #endif
 
 /* Struct layout version. Bump this whenever the layout below changes. */
-#define MUSE_PET_VERSION 8u
+#define MUSE_PET_VERSION 9u
 
 /* Economy constants (design §4). All amounts are whole coins. */
 #define MUSE_PET_COINS_MAX 100u        /* wallet cap: excess is discarded */
@@ -205,14 +205,14 @@ typedef struct {
     uint32_t jiaobei_last;       /* last result today: 0 none, 1 holy,
                                   * 2 laughing, 3 yin (the codes below) */
     int32_t tracing_day;         /* day of the 描红 ledger, -1 = none */
-    uint32_t tracing_mask;       /* bits 0..29: that character already
+    uint64_t tracing_mask;       /* bits 0..29: that character already
                                   * paid today (same index as
-                                  * MUSE_TRACING_TABLE; 30 bits fit the
-                                  * uint32_t, and a v8 blob's mask
-                                  * (< 1024, ten characters) still
-                                  * validates, so no migration and no
-                                  * version bump for the 10 -> 30 widening
-                                  * -- the layout is unchanged) */
+                                  * MUSE_TRACING_TABLE). Widened to
+                                  * uint64_t (2026-12-20, v9) so a
+                                  * later expansion past 32 characters
+                                  * does not need another blob layout
+                                  * change; a v8 uint32 blob still
+                                  * validates and migrates as-is. */
     int32_t luckywheel_day;      /* day of the 幸运大转盘 ledger, -1 = none */
     uint32_t luckywheel_count;   /* paid spins settled today (ledger only,
                                     * no cap since 2026-11-21) */
@@ -442,7 +442,7 @@ void muse_pet_jiaobei_result_today(const muse_pet_model_t *s, int64_t now,
  * nothing is written. The pointer may be NULL.
  */
 void muse_pet_tracing_today(const muse_pet_model_t *s, int64_t now,
-                           uint32_t *paid_mask);
+                           uint64_t *paid_mask);
 
 
 /* Settle one calendar day's living cost into `s` (idempotent for a given day).

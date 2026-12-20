@@ -53,6 +53,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "muse_pet_model.h"
 
@@ -680,7 +681,7 @@ int main(void)
      * 2026-11-23). */
     muse_pet_model_init(&m);
     m.coins = 50;
-    uint32_t paid_mask = 0;
+    uint64_t paid_mask = 0;
     muse_pet_tracing_today(&m, day_now(d1), &paid_mask);
     assert(paid_mask == 0);
     assert(apply(&m, PET_TRACING_SOLVE, d1, 0) == PET_OK);
@@ -782,8 +783,24 @@ int main(void)
     assert(muse_pet_model_valid(&m));
     muse_pet_model_init(&m);
     m.tracing_day = d1;
-    m.tracing_mask = (1u << MUSE_PET_TRACING_CHARS) - 1;
+    m.tracing_mask = (1ULL << MUSE_PET_TRACING_CHARS) - 1;
     assert(muse_pet_model_valid(&m));
+
+    /* --- v9 layout: uint64 mask survives a save -> load round trip ------ */
+    _Static_assert(sizeof(muse_pet_model_t) == 88, "v9 pet model layout");
+    muse_pet_model_init(&m);
+    m.coins = 50;
+    m.tracing_day = d1;
+    m.tracing_mask = 0x20000403ULL;
+    assert(muse_pet_model_valid(&m));
+    uint8_t saved[sizeof(m)];
+    memcpy(saved, &m, sizeof(m));
+    muse_pet_model_t loaded;
+    memcpy(&loaded, saved, sizeof(loaded));
+    assert(muse_pet_model_valid(&loaded));
+    uint64_t round_mask = 0;
+    muse_pet_tracing_today(&loaded, day_now(d1), &round_mask);
+    assert(round_mask == 0x20000403ULL);
 
     printf("ok\n");
     return 0;

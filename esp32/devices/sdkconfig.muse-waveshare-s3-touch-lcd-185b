@@ -115,3 +115,37 @@ CONFIG_PM_PROFILING=y
 
 # NOTE: no CONFIG_ESPTOOLPY_FLASHSIZE override. This board carries 16 MB
 # flash, which is the muse default (partitions_muse.csv needs 16 MB or more).
+
+# Slimming batch 1 (2026-12-20): disable LVGL widgets this board does not use,
+# and drop LVGL's console log code (app slot has 61 KB free). The RLE loader
+# and image cache are enabled for the RLE art batch that follows; without them
+# compressed lv_image_dsc_t data cannot be decoded.
+# CONFIG_LV_USE_ANIMIMG is not set
+# CONFIG_LV_USE_ARCLABEL is not set
+# CONFIG_LV_USE_CALENDAR is not set
+# CONFIG_LV_USE_CANVAS is not set
+# CONFIG_LV_USE_CHART is not set
+# CONFIG_LV_USE_CHECKBOX is not set
+# CONFIG_LV_USE_DROPDOWN is not set
+# CONFIG_LV_USE_IMAGEBUTTON is not set
+# CONFIG_LV_USE_LED is not set
+# CONFIG_LV_USE_LIST is not set
+# CONFIG_LV_USE_MENU is not set
+# CONFIG_LV_USE_MSGBOX is not set
+# CONFIG_LV_USE_OBSERVER is not set
+# CONFIG_LV_USE_SCALE is not set
+# CONFIG_LV_USE_SPAN is not set
+# CONFIG_LV_USE_SPINBOX is not set
+# CONFIG_LV_USE_SPINNER is not set
+# CONFIG_LV_USE_TABLE is not set
+# CONFIG_LV_USE_TABVIEW is not set
+# CONFIG_LV_USE_WIN is not set
+# CONFIG_LV_USE_THEME_SIMPLE is not set
+# CONFIG_LV_USE_LOG is not set
+# Examples and demos are never linked into this firmware; they also fail to
+# compile once widgets they happen to use are turned off.
+# CONFIG_LV_BUILD_EXAMPLES is not set
+# CONFIG_LV_BUILD_DEMOS is not set
+CONFIG_LV_USE_RLE=y
+CONFIG_LV_BIN_DECODER_RAM_LOAD=y
+CONFIG_LV_CACHE_DEF_SIZE=131072

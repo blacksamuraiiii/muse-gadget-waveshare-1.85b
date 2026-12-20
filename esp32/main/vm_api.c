@@ -171,12 +171,15 @@ void vm_api_relay_token(char *out, size_t out_cap) {
 static void make_api_url(char *out, size_t out_cap, const char *path) {
     char token[VM_API_TOKEN_MAX] = {0};
     vm_api_relay_token(token, sizeof(token));
+    strlcpy(out, s_api_base, out_cap);
+    strlcat(out, path, out_cap);
     if (!token[0]) {
-        snprintf(out, out_cap, "%s%s", s_api_base, path);
         return;
     }
-    snprintf(out, out_cap, "%s%s%ck=%s", s_api_base, path,
-             strchr(path, '?') ? '&' : '?', token);
+    char sep[2] = { strchr(path, '?') ? '&' : '?', '\0' };
+    strlcat(out, sep, out_cap);
+    strlcat(out, "k=", out_cap);
+    strlcat(out, token, out_cap);
 }
 
 void vm_api_set_relay_token_from_build(void) {

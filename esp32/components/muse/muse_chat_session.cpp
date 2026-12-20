@@ -145,8 +145,11 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 /* Local ASR gateway: the whole take is uploaded as one 16 kHz PCM POST after
  * release (muse_voice.c holds at most 15 s). The cap mirrors MAX_SECS there. */
 #define ASR_MAX_BYTES (MIC_RATE * 2 * 15)
-/* The design value (Phase 2 doc: 8 s). It is the whole upload wait on the
- * hatch task, so a dead gateway blocks turns for this long at most. */
+/* The design value (Phase 2 doc: 8 s) for the ASR upload itself. A turn
+ * can also queue behind the voice prewarm probe (up to
+ * TTS_PREWARM_TIMEOUT_MS + TLS/connect slack, about 7 s), and the
+ * perform phase segments its own timeout, so the worst-case block on the
+ * hatch task is about 15 s (down from about 22 s before 1.6b), not 8 s. */
 #define ASR_HTTP_TIMEOUT_MS 8000
 #define ASR_RESP_MAX 4096
 
@@ -297,6 +300,7 @@ struct turn_t {
     bool text;               /* typed at the console: the reply goes there, unspoken */
     bool asr;                /* voice turn: local ASR gateway instead of a voice note */
     bool end_requested, end_sent, chat_posted, acked;
+    bool asr_empty;          /* ASR returned an empty transcript: drop, do not hold */
     int64_t dict_id, chat_id;
     int64_t start_us, end_sent_us, chat_us, last_event_us, last_content_us;
     uint64_t sent24;         /* 24 kHz frames sent to dictation */
@@ -408,10 +412,14 @@ static void emit(muse_hatch_ev_t type, const char *text)
         /* An ASR turn that already posted its transcript has put words in
          * Muse's hands; the kept recording is not what was sent, so a later
          * error must not make the voice task resend the audio (M-3, 1.6a
-         * review: the old RETRY verdict duplicated the turn). */
-        ev.fail = (s_turn.asr && s_turn.chat_posted)
-                      ? MUSE_CHAT_FAIL_UNKNOWN
-                      : muse_resend_failure(s_turn.note_status, s_turn.note_up);
+         * review: the old RETRY verdict duplicated the turn). An empty
+         * transcript is a final no-speech result: drop the take instead of
+         * holding it for another try (1.6b review m-9). */
+        ev.fail = (s_turn.asr && s_turn.asr_empty)
+                      ? MUSE_CHAT_FAIL_DROP
+                      : (s_turn.asr && s_turn.chat_posted)
+                            ? MUSE_CHAT_FAIL_UNKNOWN
+                            : muse_resend_failure(s_turn.note_status, s_turn.note_up);
     }
 #endif
     /* Captions are lossy; the end of a turn, and whether the note got there, must get through. */
@@ -1037,7 +1045,7 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
 #endif
     int64_t t0 = now_us();
     if (esp_tls_conn_new_sync(s_host, strlen(s_host), NOISE_PORT, &cfg, c.tls) != 1) {
-        snprintf(err, err_cap, "Can't reach %s", s_host);
+        snprintf(err, err_cap, "Can't reach %.35s", s_host);
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
         tls_resume_forget();   // never retry with a session that may be what failed
 #endif
@@ -1295,10 +1303,17 @@ static void turn_begin(uint32_t gen)
         return;
     }
     const bool want_asr = muse_settings_asr();
+    if (want_asr && !s_asr_pcm) {
+        /* 480 KB only when Local ASR is actually used (1.6b review s-1):
+         * the ASR-off boot keeps this PSRAM free. A failed allocation still
+         * falls back to a voice note (1.6a review, Minor). */
+        s_asr_pcm = static_cast<uint8_t *>(psram_alloc(ASR_MAX_BYTES));
+        if (!s_asr_pcm) {
+            ESP_LOGW(TAG, "no PSRAM for the ASR buffer; falling back to a voice note");
+        }
+    }
     s_turn.asr = want_asr && s_asr_pcm;
     if (want_asr && !s_asr_pcm) {
-        /* No buffer to collect the take: a voice note is still a turn
-         * (1.6a review, Minor: this used to fail the turn outright). */
         ESP_LOGW(TAG, "no ASR buffer: falling back to a voice note");
     }
     if (s_turn.asr) {
@@ -1462,7 +1477,6 @@ static bool record_note(void)
  */
 static void send_chat(const char *text, const char *modality, bool spoken)
 {
-    s_turn.chat_posted = true;
     cJSON *body = cJSON_CreateObject();
     cJSON_AddStringToObject(body, "message", text);
     cJSON_AddStringToObject(body, "output_modality", modality);
@@ -1508,6 +1522,10 @@ static void send_chat(const char *text, const char *modality, bool spoken)
     }
     s_turn.body_sent = len;
     s_turn.chat_us = s_turn.last_event_us = now_us();
+    /* Only a POST that reached Muse counts as delivered. A failed or empty
+     * transcript keeps chat_posted false so the note path can hold/retry
+     * instead of being treated as already posted (review n-2, 1.6b). */
+    s_turn.chat_posted = true;
     s_turn.phase = P_WAIT_REPLY;
 }
 
@@ -1518,7 +1536,6 @@ static void post_chat(const char *text, bool heard_caption)
     if (s_turn.chat_posted) {
         return;
     }
-    s_turn.chat_posted = true;
     send_reset(s_turn.dict_id);
     s_turn.dict_id = 0;
     while (*text == ' ') {
@@ -1620,6 +1637,25 @@ static void asr_resp_sink(const uint8_t *data, size_t len, void *ctx)
     }
 }
 
+/* Copies `text` into `out[0..cap)` without leaving a partial UTF-8 code
+ * point at the end (1.6b review m-7). When the text exceeds cap-1 bytes,
+ * back up over continuation bytes to the start of the cut code point. */
+static void utf8_truncate_copy(char *out, size_t cap, const char *text)
+{
+    if (!out || cap == 0) {
+        return;
+    }
+    size_t n = strlen(text);
+    if (n >= cap) {
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80) {
+            n--;
+        }
+    }
+    memcpy(out, text, n);
+    out[n] = '\0';
+}
+
 static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
 {
     char url[MUSE_SPEECH_URL_MAX + MUSE_SPEECH_KEY_MAX + 32] = {0};
@@ -1655,16 +1691,32 @@ static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
         return false;
     }
     cJSON *root = cJSON_Parse(s_asr_resp);
-    const char *text = root ? cJSON_GetStringValue(cJSON_GetObjectItem(root, "text")) : nullptr;
-    if (!text) {
-        if (root) {
-            cJSON_Delete(root);
-        }
+    if (!root) {
         strlcpy(err, "ASR BAD REPLY", errcap);
         ESP_LOGW(TAG, "asr bad reply (%u bytes, %d ms)", (unsigned)s_asr_resp_len, ms);
         return false;
     }
-    strlcpy(out, text, cap);
+    cJSON *ok_item = cJSON_GetObjectItemCaseSensitive(root, "ok");
+    const char *text = cJSON_GetStringValue(cJSON_GetObjectItem(root, "text"));
+    if (!ok_item || !cJSON_IsTrue(ok_item)) {
+        cJSON_Delete(root);
+        strlcpy(err, "ASR REJECTED", errcap);
+        ESP_LOGW(TAG, "asr rejected (ok!=true, %u bytes, %d ms)", (unsigned)s_asr_resp_len, ms);
+        return false;
+    }
+    if (!text) {
+        cJSON_Delete(root);
+        strlcpy(err, "ASR BAD REPLY", errcap);
+        ESP_LOGW(TAG, "asr bad reply (%u bytes, %d ms)", (unsigned)s_asr_resp_len, ms);
+        return false;
+    }
+    if (!text[0]) {
+        cJSON_Delete(root);
+        strlcpy(err, "ASR EMPTY", errcap);
+        ESP_LOGI(TAG, "asr empty transcript (%d ms)", ms);
+        return false;
+    }
+    utf8_truncate_copy(out, cap, text);
     ESP_LOGI(TAG, "asr: %u bytes, %u chars, %d ms", (unsigned)s_turn.asr_len,
              (unsigned)strlen(out), ms);
     cJSON_Delete(root);
@@ -1728,10 +1780,18 @@ static void asr_deliver(void)
     }
     if (ok) {
         if (!text[0]) {
+            s_turn.asr_empty = true;
             turn_fail("DIDN'T CATCH THAT");
             return;
         }
         post_chat(text, false);
+        return;
+    }
+    if (!strcmp(err, "ASR EMPTY")) {
+        /* Accepted behaviour from 1.6b (m-9): an empty transcript is a
+         * no-speech result, not a retryable failure; do not hold the audio. */
+        s_turn.asr_empty = true;
+        turn_fail("DIDN'T CATCH THAT");
         return;
     }
     ESP_LOGW(TAG, "asr unavailable (%s): falling back to a Muse voice note", err);
@@ -2882,10 +2942,7 @@ extern "C" void muse_hatch_start(void)
     s_turn.texts = static_cast<char *>(psram_alloc(MAX_MSGS * TEXT_MAX));   /* captions just stay untimed without it */
     s_pcm = static_cast<int16_t *>(psram_alloc(MINIMP3_MAX_SAMPLES_PER_FRAME * sizeof(int16_t)));
     s_pcm16 = static_cast<int16_t *>(psram_alloc((MINIMP3_MAX_SAMPLES_PER_FRAME + 8) * sizeof(int16_t)));
-    s_asr_pcm = static_cast<uint8_t *>(psram_alloc(ASR_MAX_BYTES));
-    if (!s_asr_pcm) {
-        ESP_LOGW(TAG, "no PSRAM for the ASR buffer; Local ASR will fail");
-    }
+    s_asr_pcm = nullptr;   /* allocated lazily on the first Local ASR turn (s-1) */
     for (auto &s : s_streams) {
         s.line = static_cast<char *>(psram_alloc(NDJSON_LINE_MAX));
         s.cap = NDJSON_LINE_MAX;
@@ -3076,6 +3133,7 @@ extern "C" size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)
     return xStreamBufferReceive(s_out, pcm, frames * sizeof(int16_t), pdMS_TO_TICKS(wait_ms)) / sizeof(int16_t);
 }
 
+#if CONFIG_MUSE_MP3_SELFTEST
 /* Bench test: decodes the embedded test_reply.mp3 exactly as a reply is decoded. */
 static size_t mp3_selftest(int16_t **pcm_out)
 {
@@ -3156,3 +3214,14 @@ extern "C" size_t muse_hatch_mp3_selftest(int16_t **pcm_out)
     *pcm_out = st.pcm;
     return st.n;
 }
+#else
+/* The 22 KB fixture is opt-in (CONFIG_MUSE_MP3_SELFTEST) for the 1.85B
+ * slimming batch; keep the console 'm' path linkable without it. */
+extern "C" size_t muse_hatch_mp3_selftest(int16_t **pcm_out)
+{
+    if (pcm_out) {
+        *pcm_out = nullptr;
+    }
+    return 0;
+}
+#endif

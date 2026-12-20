@@ -120,6 +120,13 @@ static esp_http_client_handle_t s_client;
 static volatile bool s_prewarm;          /* the connection probe is running: ignore its body */
 static TaskHandle_t s_prewarm_task;
 static int64_t s_client_last_us;         /* when this connection was last confirmed usable */
+/* Bumped by every non-prewarm request that actually performs on the shared
+ * client. A probe captures it at creation; if another request (an ASR upload,
+ * cards, a reply) used the socket before the probe task ran, the probe skips
+ * its now-redundant 403 GET (1.6b review m-8). */
+static volatile uint32_t s_client_use_seq;
+static uint32_t s_prewarm_seq;
+static int64_t s_prewarm_deadline;
 /* Serialises every esp_http_client_perform() on the one shared s_client, and
  * every cleanup of it. The handle is not thread-safe, and its three users --
  * the reply worker, the prewarm probe and the word/quiz card fetches -- run
@@ -479,6 +486,7 @@ int muse_tts_fetch_raw(const char *url, int timeout_ms,
     s_raw.ctx = ctx;
     s_raw_active = true;
     esp_err_t err = esp_http_client_perform(s_client);
+    s_client_use_seq++;
     int status = esp_http_client_get_status_code(s_client);
     s_raw_active = false;
     s_raw.fn = NULL;
@@ -524,10 +532,11 @@ int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int ti
         return -1;
     }
     /* The press opened this turn with muse_tts_prewarm(); its handshake may
-     * still be holding the lock when the finger comes off (the probe's own
-     * budget is 6 s, the measured cold handshake 3.5-4.3 s). Wait for the probe
-     * (the socket is what we are about to reuse), but refuse at once when a
-     * reply or a card fetch holds the line: waiting on those is exactly the
+     * still be holding the lock when the finger comes off (the probe's hard
+     * total budget is 6 s, the measured cold handshake 3.5-4.3 s; the 7 s
+     * take covers that deadline plus scheduling). Wait for the probe (the
+     * socket is what we are about to reuse), but refuse at once when a reply
+     * or a card fetch holds the line: waiting on those is exactly the
      * queue-behind-a-reply the contract forbids (M-2, 1.6a review). */
     if (xSemaphoreTake(s_client_lock, 0) != pdTRUE) {
         if (!(s_prewarm || s_prewarm_task) || s_busy || s_raw_active) {
@@ -574,6 +583,7 @@ int muse_tts_post_raw(const char *url, const void *body, size_t body_len, int ti
         s_raw.ctx = ctx;
         s_raw_active = true;
         err = esp_http_client_perform(s_client);
+        s_client_use_seq++;
         status = esp_http_client_get_status_code(s_client);
         s_raw_active = false;
         s_raw.fn = NULL;
@@ -693,6 +703,7 @@ static bool fetch_once(const char *url, int timeout_ms)
     s_last_chunk = false;   /* set below, only when this response carries it */
     int64_t t0 = esp_timer_get_time();
     esp_err_t err = esp_http_client_perform(c);
+    s_client_use_seq++;
     int status = esp_http_client_get_status_code(c);
     /* A failed perform has no status: clear it, so a stale 429 from an
      * earlier request cannot steer the retry delay (M-16). fetch()
@@ -976,6 +987,16 @@ static void tts_task(void *arg)
  * keep-alive pool, so the first sentence of the reply skips the handshake. The
  * endpoint answers 403 without the token; that is fine -- the socket is what
  * this buys, and the status is ignored. */
+static int prewarm_remaining_ms(void)
+{
+    int64_t left = s_prewarm_deadline - esp_timer_get_time();
+    if (left <= 0) {
+        return 0;
+    }
+    int64_t ms = (left + 999) / 1000;
+    return ms > TTS_PREWARM_TIMEOUT_MS ? TTS_PREWARM_TIMEOUT_MS : (int)ms;
+}
+
 static void prewarm_task(void *arg)
 {
     char *url = (char *)arg;
@@ -989,26 +1010,41 @@ static void prewarm_task(void *arg)
             drop_client();
             s_drop_pending = false;
         }
-        if (ensure_client(url, TTS_PREWARM_TIMEOUT_MS)) {
-            esp_err_t err = esp_http_client_perform(s_client);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "prewarm failed: %s", esp_err_to_name(err));
-                drop_client();
+        if (s_client_use_seq != s_prewarm_seq) {
+            /* An ASR upload or another request used the shared socket after
+             * this probe was queued: warming it again would just spend a
+             * request (and a 403 at the root) for nothing (1.6b review m-8). */
+            ESP_LOGI(TAG, "prewarm skipped: connection already used");
+        } else if (prewarm_remaining_ms() == 0) {
+            ESP_LOGI(TAG, "prewarm skipped: budget spent");
+        } else if (ensure_client(url, prewarm_remaining_ms())) {
+            int rem_ms = prewarm_remaining_ms();
+            if (rem_ms == 0) {
+                /* ensure_client only creates/reuses the handle; the handshake
+                 * is in perform. Do not start it after the hard deadline. */
+                ESP_LOGI(TAG, "prewarm skipped: budget spent");
             } else {
-                /* The probe's own status is ignored (403 without the token),
-                 * but the socket it just used is usable: start the idle clock
-                 * here too, so ensure_client's age check means what it says
-                 * on every path. */
-                s_client_last_us = esp_timer_get_time();
-                ESP_LOGI(TAG, "prewarm: connection ready in %d ms",
-                         (int)((esp_timer_get_time() - t0) / 1000));
-                /* N5 (2026-11-21 review): the probe used to run on the
-                 * only 8 KB stack among the TLS tasks; now that it shares
-                 * the 12 KB class, log the headroom so the next resize is
-                 * data, not guesswork. uxTaskGetStackHighWaterMark works
-                 * for WithCaps tasks too; it is in bytes on ESP-IDF. */
-                ESP_LOGI(TAG, "prewarm: stack high-water %u B",
-                         (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                esp_http_client_set_timeout_ms(s_client, rem_ms);
+                esp_err_t err = esp_http_client_perform(s_client);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "prewarm failed: %s", esp_err_to_name(err));
+                    drop_client();
+                } else {
+                    /* The probe's own status is ignored (403 without the token),
+                     * but the socket it just used is usable: start the idle clock
+                     * here too, so ensure_client's age check means what it says
+                     * on every path. */
+                    s_client_last_us = esp_timer_get_time();
+                    ESP_LOGI(TAG, "prewarm: connection ready in %d ms",
+                             (int)((esp_timer_get_time() - t0) / 1000));
+                    /* N5 (2026-11-21 review): the probe used to run on the
+                     * only 8 KB stack among the TLS tasks; now that it shares
+                     * the 12 KB class, log the headroom so the next resize is
+                     * data, not guesswork. uxTaskGetStackHighWaterMark works
+                     * for WithCaps tasks too; it is in bytes on ESP-IDF. */
+                    ESP_LOGI(TAG, "prewarm: stack high-water %u B",
+                             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                }
             }
         }
         if (s_drop_pending) {
@@ -1066,6 +1102,11 @@ void muse_tts_prewarm(void)
     if (!arg) {
         return;
     }
+    /* Hard total budget: handshake + request + response share this 6 s
+     * (1.6b review s-4). Captured before the task runs; post_raw waits at
+     * most 7 s for the lock, which covers this deadline plus scheduling. */
+    s_prewarm_seq = s_client_use_seq;
+    s_prewarm_deadline = esp_timer_get_time() + (int64_t)TTS_PREWARM_TIMEOUT_MS * 1000;
     if (xTaskCreateWithCaps(prewarm_task, "muse_tts_warm", TTS_PREWARM_STACK,
                             arg, TTS_TASK_PRIO, &s_prewarm_task,
                             MALLOC_CAP_SPIRAM) != pdPASS) {

@@ -410,6 +410,7 @@ class Handler(BaseHTTPRequestHandler):
         text = rule_correct(raw_text, CORRECTIONS.ensure(), CORRECT_MAMA)
 
         result = {
+            "ok": True,
             "text": text,
             "raw_text": raw_text,
             "asr_ms": asr_ms,

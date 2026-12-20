@@ -136,7 +136,9 @@ if(CONFIG_MUSE_ENABLED)
         "muse_ble.c")
     if(CONFIG_MUSE_HATCH)
         list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp")
-        list(APPEND embed "test_reply.mp3")   # muse_hatch_mp3_selftest
+        if(CONFIG_MUSE_MP3_SELFTEST)
+            list(APPEND embed "test_reply.mp3")   # muse_hatch_mp3_selftest
+        endif()
         if(CONFIG_MUSE_RESEND_NOTES)
             list(APPEND srcs "muse_resend.c")   # when a note that didn't send goes again
         endif()
@@ -263,13 +265,15 @@ elseif(CONFIG_HOMEHUB_VOICE)
     # The Voice PE board uses just the Hatch voice session; the project's main/
     # voice_muse_chat.c stands in for the Muse settings, Wi-Fi and Link hooks.
     list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp" "muse_chat_text.c" "muse_text.c")
-    list(APPEND embed "test_reply.mp3")
+    if(CONFIG_MUSE_MP3_SELFTEST)
+        list(APPEND embed "test_reply.mp3")
+    endif()
 endif()
 
 set(muse_priv_requires
     esp_timer esp_driver_usb_serial_jtag esp_psram nvs_flash esp_pm esp_event esp_netif
     bt esp-tls mbedtls esp_app_format esp_http_client
-    noise_core minimp3 muse_vstream tinyh264 libvpx_vp8
+    noise_core minimp3 muse_vstream
     esp_lcd esp_adc esp_driver_i2s esp_driver_ledc esp_driver_spi esp_driver_uart esp_wifi
     esp_driver_pcnt efuse
     # The QMI8658 tilt sensor (waveshare/qmi8658, registry component):
@@ -284,7 +288,16 @@ set(muse_priv_requires
 # propagates include paths, so the header is not found even though the source
 # was added. The cost in a Release build is the two libraries' code (~20 KB of a
 # 4 MB slot); the recorder's own code is still compiled only under the switch.
-list(APPEND muse_priv_requires fatfs wear_levelling camera)
+# The camera is only compiled for the SenseCAP Watcher board; the video
+# decoders are only compiled when CONFIG_MUSE_VIDEO is on (2026-12-20:
+# trimmed for the 1.85B slimming batch, where none of these objects linked).
+if(CONFIG_MUSE_VIDEO)
+    list(APPEND muse_priv_requires tinyh264 libvpx_vp8)
+endif()
+if(CONFIG_MUSE_BOARD_SENSECAP_WATCHER)
+    list(APPEND muse_priv_requires camera)
+endif()
+list(APPEND muse_priv_requires fatfs wear_levelling)
 
 idf_component_register(
     SRCS ${srcs}

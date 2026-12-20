@@ -381,10 +381,16 @@ static void drop(lv_obj_t *p)
 {
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_speech, &s_ble, &s_sound, &s_sleep, &s_battery,
                                   &s_power, &s_update, &s_text, &s_clock };
+    bool speech = (p == s_speech);
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         if (*pages[i] == p) {
             *pages[i] = NULL;
         }
+    }
+    if (speech) {
+        /* This page owns these children; clear the statics with it so no later
+         * tick or refresh can touch a deleted LVGL object (1.6b review s-3). */
+        s_sp_url = s_sp_voice = s_sp_key = s_sp_rate = s_sp_asr = s_sp_status = NULL;
     }
     lv_obj_delete_async(p);   /* we may be in one of its own events */
 }

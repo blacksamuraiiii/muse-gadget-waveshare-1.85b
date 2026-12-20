@@ -441,6 +441,84 @@ static void migrate_v7(const pet_state_v7_t *old, muse_pet_model_t *out)
     out->luckywheel_count = 0;
 }
 
+/* The v8 layout (this branch before the 2026-12-20 mask widening): v7
+ * plus the 幸运大转盘 ledger, with tracing_mask still uint32_t. 84 bytes.
+ * Frozen like v7 -- the direct v8 -> current jump below reads this blob. */
+typedef struct {
+    uint32_t version;
+    uint32_t coins;
+    int32_t touch_day;
+    uint32_t daily_touch_coins;
+    int32_t feed_day;
+    uint32_t feed_mask;
+    int32_t fortune_day;
+    uint32_t fortune;
+    int32_t decay_day;
+    uint32_t decay_notice;
+    int32_t sudoku_day;
+    uint32_t sudoku_entry_paid;
+    uint32_t sudoku_reward_coins;
+    int32_t jiaobei_day;
+    uint32_t jiaobei_count;
+    uint32_t jiaobei_streak;
+    uint32_t jiaobei_last;
+    int32_t tracing_day;
+    uint32_t tracing_mask;
+    int32_t luckywheel_day;
+    uint32_t luckywheel_count;
+} pet_state_v8_t;
+
+_Static_assert(sizeof(pet_state_v8_t) == 84, "v8 blob layout changed");
+
+/* v8 -> current (2026-12-20, slimming step 4): tracing_mask widens from
+ * uint32_t to uint64_t so the 描红 ledger can grow past 32 characters
+ * without another layout change. The stored 30-bit mask carries over as
+ * stored; every other field is the same. */
+static void migrate_v8(const pet_state_v8_t *old, muse_pet_model_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->version = MUSE_PET_VERSION;
+    out->coins = old->coins > MUSE_PET_COINS_MAX ? MUSE_PET_COINS_MAX : old->coins;
+    out->touch_day = old->touch_day;
+    out->daily_touch_coins = old->daily_touch_coins > MUSE_PET_TOUCH_DAILY_MAX
+                                 ? MUSE_PET_TOUCH_DAILY_MAX
+                                 : old->daily_touch_coins;
+    out->feed_day = old->feed_day;
+    out->feed_mask = old->feed_mask < (1u << MUSE_PET_FEED_KINDS)
+                         ? old->feed_mask
+                         : 0;
+    out->fortune_day = old->fortune_day;
+    out->fortune = old->fortune < MUSE_PET_FORTUNES ? old->fortune : 0;
+    out->decay_day = old->decay_day;
+    out->decay_notice = old->decay_notice > MUSE_PET_COINS_MAX
+                            ? MUSE_PET_COINS_MAX
+                            : old->decay_notice;
+    out->sudoku_day = old->sudoku_day;
+    out->sudoku_entry_paid = old->sudoku_entry_paid > 1
+                                 ? 0
+                                 : old->sudoku_entry_paid;
+    out->sudoku_reward_coins =
+        old->sudoku_reward_coins > MUSE_PET_SUDOKU_DAILY_MAX
+            ? 0
+            : old->sudoku_reward_coins;
+    out->jiaobei_day = old->jiaobei_day;
+    out->jiaobei_count = old->jiaobei_count > MUSE_PET_JIAOBEI_DAILY_MAX
+                             ? 0
+                             : old->jiaobei_count;
+    out->jiaobei_streak = old->jiaobei_streak > MUSE_PET_JIAOBEI_LEDGER_MAX
+                              ? 0
+                              : old->jiaobei_streak;
+    out->jiaobei_last = old->jiaobei_last > 3 ? 0 : old->jiaobei_last;
+    out->tracing_day = old->tracing_day;
+    out->tracing_mask = old->tracing_mask < (1u << MUSE_PET_TRACING_CHARS)
+                            ? (uint64_t)old->tracing_mask
+                            : 0;
+    out->luckywheel_day = old->luckywheel_day;
+    out->luckywheel_count = old->luckywheel_count > MUSE_PET_LUCKYWHEEL_LEDGER_MAX
+                                ? 0
+                                : old->luckywheel_count;
+}
+
 static void worker(void *arg)
 {
     (void)arg;
@@ -479,6 +557,21 @@ static void worker(void *arg)
             return;
         }
         ESP_LOGW(TAG, "pet state migrated v6 -> v%d", (int)MUSE_PET_VERSION);
+    } else if (err == ESP_OK && bytes == sizeof(pet_state_v8_t) &&
+               blob_version(&state) == 8u) {
+        /* 1.6b 描红 state: tracing_mask widens to uint64_t; keep every
+         * ledger including the paid mask. Persist before publishing so a
+         * later read never sees v8. */
+        pet_state_v8_t legacy;
+        memcpy(&legacy, &state, sizeof(legacy));
+        migrate_v8(&legacy, &state);
+        if (!store(h, &state)) {
+            ESP_LOGE(TAG, "migration save failed");
+            nvs_close(h);
+            vTaskDelete(NULL);
+            return;
+        }
+        ESP_LOGW(TAG, "pet state migrated v8 -> v%d", (int)MUSE_PET_VERSION);
     } else if (err == ESP_OK && bytes == sizeof(pet_state_v7_t) &&
                blob_version(&state) == 7u) {
         /* 1.5.4c 描红 state: add the empty wheel ledger instead of
