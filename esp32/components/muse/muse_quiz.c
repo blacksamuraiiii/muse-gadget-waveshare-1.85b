@@ -3,8 +3,8 @@
  * muse_quiz.c -- 英语听力logic, see muse_quiz.h.
  *
  * The round deals 5 questions up front (a partial Fisher-Yates over
- * the 20-word pool, so no answer repeats inside a round) and each
- * question's two distractors are drawn from the other 19 pool words,
+ * the 28-word pool, so no answer repeats inside a round) and each
+ * question's two distractors are drawn from the other 27 pool words,
  * so the answer never appears twice on one screen. The three options
  * are shuffled per question, so the right slot moves.
  *
@@ -17,9 +17,11 @@
 #include <stdlib.h>
 
 /* The pool: fruit (set 0, 4 words), animal (set 1, 8 words), food
- * (set 6, 4 words), things (set 8, 4 words) -- the word-cards sets
- * that are live. Food joined the pool 2026-11-13 (user decision,
- * review F5). A question's answer and its options are pointers into
+ * (set 6, 4 words), things (set 8, 4 words), clothes (set 9, 4
+ * words) and actions (set 10, 4 words) -- the word-cards sets
+ * that are live (28 words). Food joined the pool 2026-11-13 (user
+ * decision, review F5); clothes + actions joined 2026-12-20 with
+ * their sets. A question's answer and its options are pointers into
  * this table, so there is no second copy of the words to keep in
  * step. */
 static const struct {
@@ -30,6 +32,8 @@ static const struct {
     {1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6}, {1, 7},
     {6, 0}, {6, 1}, {6, 2}, {6, 3},
     {8, 0}, {8, 1}, {8, 2}, {8, 3},
+    {9, 0}, {9, 1}, {9, 2}, {9, 3},
+    {10, 0}, {10, 1}, {10, 2}, {10, 3},
 };
 
 int muse_quiz_pool_words(void)

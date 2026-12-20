@@ -8,10 +8,11 @@
  * ESP-IDF -- the UI owns the 50 ms timer, the flip animation and the
  * audio tasks; the round has no clock since 2026-11-11, so there is
  * nothing time-based to drive):
- *  1. Word table: 10 sets x 4 words, fruit, animal (8 words), things
- *     and food fully wired (fruit art 0..3, animal art 4..11, things
- *     art 12..15, food art 16..19, colours), every other
- *     set data-only (ART_NONE) and not offered; offered_sets() == 4.
+ *  1. Word table: 11 sets, fruit, animal (8 words), things, food,
+ *     clothes and actions fully wired (fruit art 0..3, animal art
+ *     4..11, things art 12..15, food art 16..19, clothes art 20..23,
+ *     actions art 24..27, colours), every other
+ *     set data-only (ART_NONE) and not offered; offered_sets() == 6.
  *     select_set() switches sets for a fresh round and refuses a
  *     set without art or out of range.
  *  2. Flip state machine: flip to back counts a card once (distinct),
@@ -41,7 +42,7 @@
 
 static void test_table(void)
 {
-    assert(MUSE_WORDCARDS_SETS == 9);
+    assert(MUSE_WORDCARDS_SETS == 11);
     assert(MUSE_WORDCARDS_WORDS == 8);
     assert(MUSE_WORDCARDS_PER_PAGE == 4);
     assert(MUSE_WORDCARDS_PAGES == 2);
@@ -139,13 +140,55 @@ static void test_table(void)
     assert(strcmp(food->words[3].zh, "鸡蛋") == 0);
     assert(food->words[3].color == 0xffd23e);
     assert(food->words[3].art == 19);
+    /* Clothes set (2026-12-20, 牛津译林版一年级上册 U8): fully
+     * wired, art 20..23, table index 9, user-confirmed colours. */
+    const muse_wordcards_set_t *clothes = &MUSE_WORDCARDS_SETS_TABLE[9];
+    assert(strcmp(clothes->title, "衣物 · Clothes") == 0);
+    assert(strcmp(clothes->words[0].en, "coat") == 0);
+    assert(strcmp(clothes->words[0].zh, "外套") == 0);
+    assert(clothes->words[0].color == 0x8ec9ff);
+    assert(clothes->words[0].art == 20);
+    assert(strcmp(clothes->words[1].en, "scarf") == 0);
+    assert(strcmp(clothes->words[1].zh, "围巾") == 0);
+    assert(clothes->words[1].color == 0xff5c5c);
+    assert(clothes->words[1].art == 21);
+    assert(strcmp(clothes->words[2].en, "beanie") == 0);
+    assert(strcmp(clothes->words[2].zh, "小便帽") == 0);
+    assert(clothes->words[2].color == 0xf6cb4b);
+    assert(clothes->words[2].art == 22);
+    assert(strcmp(clothes->words[3].en, "sweater") == 0);
+    assert(strcmp(clothes->words[3].zh, "毛衣") == 0);
+    assert(clothes->words[3].color == 0xff8fb3);
+    assert(clothes->words[3].art == 23);
+    /* Actions set (2026-12-20, U7): art 24..27, table index 10;
+     * dance is the pink ballerina the user picked. */
+    const muse_wordcards_set_t *actions = &MUSE_WORDCARDS_SETS_TABLE[10];
+    assert(strcmp(actions->title, "动作 · Actions") == 0);
+    assert(strcmp(actions->words[0].en, "dance") == 0);
+    assert(strcmp(actions->words[0].zh, "跳舞") == 0);
+    assert(actions->words[0].color == 0xff8fb3);
+    assert(actions->words[0].art == 24);
+    assert(strcmp(actions->words[1].en, "sing") == 0);
+    assert(strcmp(actions->words[1].zh, "唱歌") == 0);
+    assert(actions->words[1].color == 0x6aa8ff);
+    assert(actions->words[1].art == 25);
+    assert(strcmp(actions->words[2].en, "draw") == 0);
+    assert(strcmp(actions->words[2].zh, "画画") == 0);
+    assert(actions->words[2].color == 0xf6cb4b);
+    assert(actions->words[2].art == 26);
+    assert(strcmp(actions->words[3].en, "cook") == 0);
+    assert(strcmp(actions->words[3].zh, "做饭") == 0);
+    assert(actions->words[3].color == 0xff8c42);
+    assert(actions->words[3].art == 27);
     /* Every other set is data-only: no art, so not offered. Slots past
      * the set's four words are empty (en == NULL). */
-    assert(muse_wordcards_offered_sets() == 4);
+    assert(muse_wordcards_offered_sets() == 6);
     assert(muse_wordcards_set_has_art(0));
     assert(muse_wordcards_set_has_art(1));
     assert(muse_wordcards_set_has_art(6));
     assert(muse_wordcards_set_has_art(8));
+    assert(muse_wordcards_set_has_art(9));
+    assert(muse_wordcards_set_has_art(10));
     assert(!muse_wordcards_set_has_art(2));
     for (int s = 2; s < 8; s++) {
         if (s == 6) {
@@ -168,6 +211,8 @@ static void test_table(void)
     assert(muse_wordcards_set_words(0) == 4);
     assert(muse_wordcards_set_words(1) == 8);
     assert(muse_wordcards_set_words(8) == 4);
+    assert(muse_wordcards_set_words(9) == 4);
+    assert(muse_wordcards_set_words(10) == 4);
     assert(muse_wordcards_set_words(MUSE_WORDCARDS_SETS) == 0);
     assert(!muse_wordcards_set_has_art(-1));
     assert(!muse_wordcards_set_has_art(MUSE_WORDCARDS_SETS));

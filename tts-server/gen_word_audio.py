@@ -12,8 +12,12 @@ Words already present and valid are skipped, so re-running is safe (that is how
 a rebuilt container gets its files back).
 
 The word list is the firmware's own table, same order:
-esp32/components/muse/muse_wordcards.c (MUSE_WORDCARDS_SETS_TABLE, 8 sets x 4).
-Add a word there, add it here, run again.
+esp32/components/muse/muse_wordcards.c (MUSE_WORDCARDS_SETS_TABLE).
+Add a word there, add it here, run again. The bridge runs on the
+Tencent Cloud host as the muse-tts container; after adding words,
+copy this file to that host and pre-cache inside the container
+(docker exec muse-tts python gen_word_audio.py), then check one
+new word answers from cache (word=1 request, hit, no Azure call).
 """
 
 import os
@@ -40,6 +44,11 @@ WORDS = [
     # shares that one MP3, so it is not repeated here.
     "bear", "duck", "frog", "fox",
     "balloon", "box", "robot",
+    # Clothes + actions (2026-12-20, 牛津译林版一年级上册 U8/U7):
+    # pre-cache on the Tencent Cloud muse-tts container before the
+    # firmware ships, so the first flip never waits on Azure.
+    "coat", "scarf", "beanie", "sweater",
+    "dance", "sing", "draw", "cook",
 ]
 
 

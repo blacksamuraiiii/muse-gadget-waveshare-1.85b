@@ -25,11 +25,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# A8 masters, 128x128 each: byte sums measured at generation time
-# (~/workspace/wordcards-art-gen.py). The generator also verifies each
-# master against the v4 coloured render (IoU >= 0.999); this test pins
-# the shipped bytes so a later regeneration or a bad merge is caught
-# here instead of on the board.
+# A8 masters, 128x128 each: byte sums of the DECOMPRESSED pixels,
+# measured at generation time (~/workspace/wordcards-art-gen.py for
+# the twenty; tools/muse/wordcards_art_gen_clothes_actions.py for
+# clothes + actions, 2026-12-20). The shipped .c files are
+# RLE-compressed since 1.6c (tools/muse/rle_art.py), so this test
+# decompresses with that tool's own decoder before pinning the sums:
+# a later regeneration or a bad merge is caught here instead of on
+# the board.
 EXPECTED_ART = {
     "apple": 2143255,
     "banana": 856669,
@@ -51,6 +54,14 @@ EXPECTED_ART = {
     "milk": 1164517,
     "bread": 531518,
     "egg": 1497558,
+    "coat": 1361180,
+    "scarf": 1967374,
+    "beanie": 1809701,
+    "sweater": 2234203,
+    "dance": 366701,
+    "sing": 1686869,
+    "draw": 1860980,
+    "cook": 940918,
 }
 
 
@@ -81,15 +92,26 @@ class WordCardsTest(unittest.TestCase):
         # transparent), and pairwise different (no two words sharing
         # one master by accident).
         art_dir = ROOT / "components" / "muse"
+        # The shipped maps are RLE-compressed (1.6c): a 12-byte LVGL
+        # header + RLE stream. Decode with rle_art.py's own decoder
+        # (blk_size 1 for A8) back to the 128x128 pixels.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "rle_art", ROOT / "tools" / "muse" / "rle_art.py")
+        rle_art = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rle_art)
         seen = {}
         for name, expected_sum in EXPECTED_ART.items():
             text = (art_dir / f"muse_wordcards_art_{name}.c").read_text()
+            self.assertIn("LV_IMAGE_FLAGS_COMPRESSED", text, name)
             body = text.split(f"muse_wordcards_art_{name}_map[] = {{")[1]
             body = body.split("};")[0]
-            values = [int(x, 16) for x in re.findall(r"0x[0-9a-f]{2}", body)]
+            packed = rle_art.parse_map_bytes(body)
+            values = rle_art.rle_decompress(packed[12:], 128 * 128, 1)
             self.assertEqual(len(values), 128 * 128, name)
             self.assertEqual(sum(values), expected_sum, name)
-            self.assertGreater(sum(1 for v in values if v == 255), 1000, name)
+            # dance (thin ballerina) is the sparsest at 785.
+            self.assertGreater(sum(1 for v in values if v == 255), 500, name)
             self.assertGreater(sum(1 for v in values if v == 0), 1000, name)
             self.assertNotIn(sum(values), seen, name)
             seen[sum(values)] = name

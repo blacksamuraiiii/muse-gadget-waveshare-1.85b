@@ -38,11 +38,14 @@
  * prefetch stays the only background fetch; the tap retry is its
  * rescue, not a replacement.
  *
- * Word sets: 10 sets x 4 words (fruit / animal 1 / colour / body /
- * number / school / food / family / animal 2 / things, 40 words, per
- * 人教新起点一年级上册 + 牛津初级). Phase 1 (user decision
- * 2026-11-10) ships the fruit and animal 1 sets; phase 2 (user
- * decision 2026-11-11) adds animal 2 and things; the other six are
+ * Word sets: 11 sets (fruit / animal / colour / body / number /
+ * school / food / family / things / clothes / actions). Phase 1
+ * (user decision 2026-11-10) ships the fruit and animal 1 sets;
+ * phase 2 (user decision 2026-11-11) adds animal 2 and things;
+ * clothes (set 9) and actions (set 10) ship 2026-12-20, from
+ * 牛津译林版一年级上册 U8 (Put on your coat) and U7 (I can dance),
+ * design confirmed card by card by the user the same day; the
+ * remaining five sets are
  * data in the table with their art marked MUSE_WORDCARDS_ART_NONE
  * and a comment naming the closest game-icons file, so adding a set
  * is a data change plus its four A8 masters -- no logic change. Do
@@ -76,7 +79,7 @@
 #define MUSE_WORDCARDS_WORDS 8
 #define MUSE_WORDCARDS_PER_PAGE 4
 #define MUSE_WORDCARDS_PAGES 2
-#define MUSE_WORDCARDS_SETS 9
+#define MUSE_WORDCARDS_SETS 11
 /* One pre-generated word MP3 is a few KB (a single word at 16 kHz
  * 32 kbps mono); 32 KB per word is far above any real one and keeps
  * a corrupt or wrong file from eating PSRAM. Four words fit in tens
@@ -128,13 +131,15 @@ typedef struct {
     bool pending_audio_retried;
 } muse_wordcards_t;
 
-/* The sets table (9 sets x up to 8 words). Set 0 (fruit), 1 (animal, 8
- * words), 6 (food, 1.5.3a B1) and 8 (things) have art and are offered;
- * the rest are data for later phases. Slots past a set's real word count
+/* The sets table (11 sets x up to 8 words). Set 0 (fruit), 1 (animal, 8
+ * words), 6 (food, 1.5.3a B1), 8 (things), 9 (clothes 衣物) and 10
+ * (actions 动作, both 2026-12-20) have art and are offered; the rest
+ * are data for later phases. Slots past a set's real word count
  * have en == NULL. */
 extern const muse_wordcards_set_t MUSE_WORDCARDS_SETS_TABLE[MUSE_WORDCARDS_SETS];
 
-/* How many sets are actually offered (fruit + animal + food + things). */
+/* How many sets are actually offered (fruit + animal + food + things
+ * + clothes + actions = 6). */
 int muse_wordcards_offered_sets(void);
 
 /* True when every word of `set` has an art master. */

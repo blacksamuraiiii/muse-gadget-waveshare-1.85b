@@ -20,8 +20,10 @@
  * replaced the same day: the user asked for the feed strip idiom
  * instead, so all four keep the 100 px card size.)
  * A card's front is only its picture
- * (the A8 game-icons master, recoloured per word at runtime,
- * scaled to 72 px from the 128 px master). Its back is three centred
+ * (the A8 master, recoloured per word at runtime,
+ * scaled to 84 px from the 128 px master, all sets since
+ * 2026-12-20 -- the clothes/actions mockup size; the 116 px card
+ * still fits it). Its back is three centred
  * lines: the English word in gold Montserrat 20, the Chinese in
  * Noto 16, and the speaker logo (LV_SYMBOL_VOLUME_MAX, the face
  * speaker button's glyph) in white -- the v3 ~31x18 logo, not the
@@ -87,8 +89,9 @@
  * left/right with a hard stop at both ends and a snap per page. */
 #define MUSE_WORDCARDS_PAGE_W 240
 #define MUSE_WORDCARDS_PAGE_H 240
-/* Front picture: the 128 px A8 master drawn at 72 px. */
-#define MUSE_WORDCARDS_PIC_PX 72
+/* Front picture: the 128 px A8 master drawn at 84 px (was 72;
+ * 2026-12-20 clothes/actions design, applied to every set). */
+#define MUSE_WORDCARDS_PIC_PX 84
 #define MUSE_WORDCARDS_PIC_SCALE \
     (256 * MUSE_WORDCARDS_PIC_PX / MUSE_WORDCARDS_ART_PX)
 /* Back lines, centred, as offsets from the card's top edge (mockup v4):
@@ -748,7 +751,7 @@ void muse_wordcards_ui_build(lv_obj_t *page, lv_event_cb_t back_cb)
 
     /* Cards: a 116x116 CARD rounded rect with a RULE outline (mockup
      * v4), four per page. The front picture is the A8 master, recoloured
-     * per word at runtime and drawn at 72 px; the back is three centred
+     * per word at runtime and drawn at 84 px; the back is three centred
      * lines, built once per card and hidden until that card is flipped. */
     for (int p = 0; p < MUSE_WORDCARDS_PAGES; p++) {
         lv_obj_t *pg = lv_obj_create(s_strip);
@@ -781,7 +784,7 @@ void muse_wordcards_ui_build(lv_obj_t *page, lv_event_cb_t back_cb)
             s_card[i] = card;
             s_shown[i] = -1;
             /* Front: the A8 master, recoloured per word (the RPS hands'
-             * image_recolor idiom) and scaled to 72 px. The 128 px image
+             * image_recolor idiom) and scaled to 84 px. The 128 px image
              * object is centred on the card, so its centre is the card's
              * centre. */
             lv_obj_t *img = lv_image_create(card);

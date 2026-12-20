@@ -29,6 +29,26 @@
  *     egg    = delapouite/egg-eye.svg (Delapouite) #ffd23e yolk
  *   All twenty are 512x512 single-colour SVGs.
  *
+ * Clothes + actions sets (2026-12-20, 牛津译林版一年级上册 U8/U7,
+ * design confirmed card by card by the user):
+ *     coat    = ARASAAC pictogram 2242    #8ec9ff light blue
+ *     scarf   = MingCute scarf-fill        #ff5c5c red
+ *     beanie  = delapouite/winter-hat      #f6cb4b yellow
+ *     sweater = ARASAAC pictogram 2436     #ff8fb3 pink
+ *     dance   = ARASAAC pictogram 2653     #ff8fb3 pink (ballerina,
+ *               mirror + barre removed)
+ *     sing    = ARASAAC pictogram 28657   #6aa8ff blue
+ *     draw    = ARASAAC pictogram 11238   #f6cb4b yellow
+ *     cook    = ARASAAC pictogram 6985    #ff8c42 orange
+ *   ARASAAC pictograms are CC BY-NC-SA 4.0 (author: Sergio Palao,
+ *   for ARASAAC, Gobierno de Aragon) -- keep this attribution in
+ *   the release notes; non-commercial, share-alike. The colour
+ *   pictograms were turned into single-colour masks (filled shapes
+ *   kept, dark outline carved out) by
+ *   tools/muse/wordcards_art_gen_clothes_actions.py, which downloads
+ *   the sources and regenerates the eight .c files. MingCute is
+ *   Apache-2.0; beanie is game-icons CC BY 3.0 like the twenty.
+ *
  * Generated once, offline, by ~/workspace/wordcards-art-gen-phase2.py
  * (the sixteen) and ~/workspace/wordcards-art-gen-food.py (the food
  * four); the twenty .c files beside this header hold the pixel data
@@ -79,15 +99,23 @@ extern const lv_image_dsc_t muse_wordcards_art_cake;
 extern const lv_image_dsc_t muse_wordcards_art_milk;
 extern const lv_image_dsc_t muse_wordcards_art_bread;
 extern const lv_image_dsc_t muse_wordcards_art_egg;
+extern const lv_image_dsc_t muse_wordcards_art_coat;
+extern const lv_image_dsc_t muse_wordcards_art_scarf;
+extern const lv_image_dsc_t muse_wordcards_art_beanie;
+extern const lv_image_dsc_t muse_wordcards_art_sweater;
+extern const lv_image_dsc_t muse_wordcards_art_dance;
+extern const lv_image_dsc_t muse_wordcards_art_sing;
+extern const lv_image_dsc_t muse_wordcards_art_draw;
+extern const lv_image_dsc_t muse_wordcards_art_cook;
 
-/* Master size, px (square). The UI draws the picture at 72 px. */
+/* Master size, px (square). The UI draws the picture at 84 px. */
 #define MUSE_WORDCARDS_ART_PX 128
 
 /* Art index -> descriptor, in word-table order (muse_wordcards.h). */
-extern const lv_image_dsc_t *const MUSE_WORDCARDS_ART[20];
+extern const lv_image_dsc_t *const MUSE_WORDCARDS_ART[28];
 
 /* Recolour per word (theme hex), in the same order. */
-extern const uint32_t MUSE_WORDCARDS_ART_COLOR[20];
+extern const uint32_t MUSE_WORDCARDS_ART_COLOR[28];
 
 #ifdef __cplusplus
 }
