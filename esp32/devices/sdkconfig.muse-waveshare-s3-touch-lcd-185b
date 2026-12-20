@@ -146,6 +146,3 @@ CONFIG_PM_PROFILING=y
 # compile once widgets they happen to use are turned off.
 # CONFIG_LV_BUILD_EXAMPLES is not set
 # CONFIG_LV_BUILD_DEMOS is not set
-CONFIG_LV_USE_RLE=y
-CONFIG_LV_BIN_DECODER_RAM_LOAD=y
-CONFIG_LV_CACHE_DEF_SIZE=131072

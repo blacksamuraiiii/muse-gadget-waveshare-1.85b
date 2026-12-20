@@ -1115,6 +1115,21 @@ void muse_tts_prewarm(void)
     }
 }
 
+/* TTS sentences are at most one caption slice (TEXT_MAX, 1024 bytes); bound
+ * the copy instead of trusting the caller's NUL (1.6c review D-2). */
+#define TTS_TEXT_MAX 1024
+static char *dup_tts_text(const char *text)
+{
+    size_t n = strnlen(text, TTS_TEXT_MAX);
+    char *copy = malloc(n + 1);
+    if (!copy) {
+        return NULL;
+    }
+    memcpy(copy, text, n);
+    copy[n] = '\0';
+    return copy;
+}
+
 bool muse_tts_speak(const char *text, bool last)
 {
     if (!tts_template()[0] || s_busy || !text || !text[0]) {
@@ -1144,7 +1159,7 @@ bool muse_tts_speak(const char *text, bool last)
      * s_ring_dirty, which clears the ring before the new text is fetched. */
     bool ring_dirty = xStreamBufferReset(s_ring) != pdTRUE;
     s_reply_first = true;
-    char *copy = strdup(text);
+    char *copy = dup_tts_text(text);
     if (!copy) return false;
     taskENTER_CRITICAL(&s_lock);
     char *stale = s_pending;   /* a cancelled fetch may have left one behind */
@@ -1171,7 +1186,7 @@ bool muse_tts_enqueue(const char *text, bool last)
     if (!tts_template()[0] || s_busy || !s_ring || !s_task || !text || !text[0]) {
         return false;
     }
-    char *copy = strdup(text);
+    char *copy = dup_tts_text(text);
     if (!copy) return false;
     s_reply_first = false;     /* queued behind audio already playing: no rush */
     taskENTER_CRITICAL(&s_lock);

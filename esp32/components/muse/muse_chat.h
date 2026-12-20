@@ -123,6 +123,11 @@ typedef enum {
  */
 muse_chat_fail_t muse_chat_turn_failure(void);
 
+/* Whether the last MUSE_HATCH_EV_ERROR since muse_hatch_turn_begin() was a
+ * final no-content result (empty/whitespace ASR) that must be dropped, not
+ * held. Available without CONFIG_MUSE_RESEND_NOTES; voice task only. */
+bool muse_chat_turn_dropped(void);
+
 /*
  * The page of reply text holding what's being said after `played` frames of
  * reply speech (sized by muse_state_page), or before the speech its opening

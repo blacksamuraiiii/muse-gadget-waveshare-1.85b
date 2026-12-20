@@ -102,16 +102,35 @@ void muse_hatch_tail_words(const char *src, char *out, size_t cap)
  * than a line. CJK has no spaces: it breaks between characters, but never
  * before closing punctuation.
  */
-static bool next_line(const char **text, int cols, const char **start, size_t *len)
+/* Bytes of the UTF-8 character starting at s, clamped to what `limit` leaves. */
+static size_t utf8_need(const char *s, const char *limit)
+{
+    if (s >= limit || !*s) {
+        return 0;
+    }
+    unsigned char c = (unsigned char)*s;
+    size_t need = 1;
+    if ((c & 0xE0) == 0xC0) need = 2;
+    else if ((c & 0xF0) == 0xE0) need = 3;
+    else if ((c & 0xF8) == 0xF0) need = 4;
+    return need <= (size_t)(limit - s) ? need : 0;
+}
+
+static bool next_line(const char **text, const char *limit, int cols,
+                      const char **start, size_t *len)
 {
     const char *p = *text;
-    while (*p == ' ' || *p == '\n') {
+    while (p < limit && (*p == ' ' || *p == '\n')) {
         p++;
     }
     const char *end = p, *brk = NULL, *movable = NULL;
     int n = 0;
     muse_text_cjk_t prev = MUSE_TEXT_NOT_CJK;
-    while (*end && *end != '\n') {
+    while (end < limit && *end && *end != '\n') {
+        size_t need = utf8_need(end, limit);
+        if (!need) {
+            break;   /* truncated character at the buffer edge */
+        }
         size_t bytes;
         char shown[4];
         int w = muse_text_ascii(end, &bytes, shown);
@@ -133,10 +152,10 @@ static bool next_line(const char **text, int cols, const char **start, size_t *l
             brk = end;
         }
         n += w;
-        end += bytes;
+        end += need;
         prev = cjk;
     }
-    if (*end && *end != ' ' && *end != '\n' && brk) {
+    if (end < limit && *end && *end != ' ' && *end != '\n' && brk) {
         end = brk;   /* don't split a word */
     }
     *start = p;
@@ -152,14 +171,35 @@ static bool next_line(const char **text, int cols, const char **start, size_t *l
  * last line in view across a turn, but on a Chinese reply that reads as AB, BC,
  * CD - the middle line twice - which is worse than losing the anchor.)
  */
-bool muse_hatch_caption_at(const char *text, size_t at, char *out, size_t cap)
+/* Whether `s[0..limit-s)` holds a CJK character, without walking past limit. */
+static bool caption_has_cjk(const char *s, const char *limit)
 {
+    while (s < limit && *s) {
+        size_t need = utf8_need(s, limit);
+        if (!need) {
+            break;
+        }
+        if (muse_text_cjk(s) != MUSE_TEXT_NOT_CJK) {
+            return true;
+        }
+        s += need;
+    }
+    return false;
+}
+
+bool muse_hatch_caption_at_n(const char *text, size_t text_cap, size_t at,
+                             char *out, size_t cap)
+{
+    if (!text || !out || cap == 0) {
+        return false;
+    }
+    const char *limit = text + strnlen(text, text_cap);
     int cols, lines;
-    muse_state_page(muse_text_has_cjk(text), &cols, &lines);
+    muse_state_page(caption_has_cjk(text, limit), &cols, &lines);
     const char *p = text, *start;
     size_t len;
     int line = -1, n = 0;
-    while (next_line(&p, cols, &start, &len)) {
+    while (next_line(&p, limit, cols, &start, &len)) {
         line = n++;
         if ((size_t)(start + len - text) > at) {
             break;
@@ -173,7 +213,7 @@ bool muse_hatch_caption_at(const char *text, size_t at, char *out, size_t cap)
     size_t o = 0;
     out[0] = '\0';
     p = text;
-    for (n = 0; n < first + lines && next_line(&p, cols, &start, &len); n++) {
+    for (n = 0; n < first + lines && next_line(&p, limit, cols, &start, &len); n++) {
         if (n < first) {
             continue;
         }
@@ -183,6 +223,11 @@ bool muse_hatch_caption_at(const char *text, size_t at, char *out, size_t cap)
         o += snprintf(out + o, cap - o, "%s%.*s", o ? "\n" : "", (int)len, start);
     }
     return true;
+}
+
+bool muse_hatch_caption_at(const char *text, size_t at, char *out, size_t cap)
+{
+    return text && muse_hatch_caption_at_n(text, strlen(text), at, out, cap);
 }
 
 /* ---- Typed turns on the serial console ---- */

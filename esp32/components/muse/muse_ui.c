@@ -2029,10 +2029,11 @@ esp_err_t muse_ui_start(void)
         ESP_LOGE(TAG, "display init failed");
         return ESP_FAIL;
     }
-    /* Read the hardware clock directly instead of relying on esp_timer's task
-     * to feed lv_tick_inc: a TLS handshake on core 0 can be raised above the
-     * tick task's priority and freeze LVGL timers while the UI task on core 1
-     * is still running. */
+    /* Read the system timer directly instead of relying on the LVGL
+     * adapter feeding lv_tick_inc from a task: a TLS handshake on core 0 can
+     * hold that task off for seconds and freeze LVGL timers while the UI
+     * task on core 1 is still running. This uses the esp_timer API
+     * (esp_timer_get_time()), not a raw register read (1.6c review A-2). */
     lv_tick_set_cb(muse_lv_tick_cb);
 
     s_image_mutex = xSemaphoreCreateMutex();

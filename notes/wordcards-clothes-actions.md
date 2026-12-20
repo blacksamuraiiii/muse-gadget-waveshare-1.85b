@@ -72,6 +72,13 @@ curl -sI "https://<TTS 主机>/?k=<token>&text=coat&word=1" | grep -i x-tts
 即使漏预缓存也不会坏：服务端未命中时合成一次并存盘
 （`_word_reply`），只是第一次翻面慢一点。
 
+**2026-12-20 部署实测（yilong）**：新版 `gen_word_audio.py` 已 scp 到腾讯云主机制
+`/opt/muse-tts/` 并 `docker cp` 进 `muse-tts:/app/`，容器内执行结果
+`done: 8 generated, 39 already cached, 0 failed`（新 8 词各 11232 字节）。
+公网 `https://<TTS 主机>/?k=…&text=coat&word=1` 与 `text=dance` 均返回
+`HTTP 200`、`X-TTS-Cache: hit`、`X-TTS-Word: 1`，容器日志有
+`word 'coat' from disk 11232 bytes` / `word 'dance' from disk 11232 bytes`。
+
 ## 听力练习同步
 
 `muse_quiz` 词池 20→28：`MUSE_QUIZ_POOL_WORDS=28`，`k_pool` 追加

@@ -169,9 +169,7 @@ struct ev_t {
     muse_hatch_ev_t type;
     uint32_t gen;
     char text[EV_TEXT];
-#if CONFIG_MUSE_RESEND_NOTES
     muse_chat_fail_t fail;   /* MUSE_HATCH_EV_ERROR: what it means for the note */
-#endif
 };
 
 static QueueHandle_t s_cmds, s_events;
@@ -407,21 +405,26 @@ static void emit(muse_hatch_ev_t type, const char *text)
     } else if (text) {
         strlcpy(ev.text, text, sizeof(ev.text));
     }
-#if CONFIG_MUSE_RESEND_NOTES
     if (type == MUSE_HATCH_EV_ERROR) {
         /* An ASR turn that already posted its transcript has put words in
          * Muse's hands; the kept recording is not what was sent, so a later
          * error must not make the voice task resend the audio (M-3, 1.6a
          * review: the old RETRY verdict duplicated the turn). An empty
          * transcript is a final no-speech result: drop the take instead of
-         * holding it for another try (1.6b review m-9). */
-        ev.fail = (s_turn.asr && s_turn.asr_empty)
-                      ? MUSE_CHAT_FAIL_DROP
-                      : (s_turn.asr && s_turn.chat_posted)
-                            ? MUSE_CHAT_FAIL_UNKNOWN
-                            : muse_resend_failure(s_turn.note_status, s_turn.note_up);
-    }
+         * holding it for another try (1.6b review m-9). The empty case is
+         * reported outside the option so it also holds with RESEND off
+         * (1.6c review: that option is off in the 1.85B build). */
+        if (s_turn.asr && s_turn.asr_empty) {
+            ev.fail = MUSE_CHAT_FAIL_DROP;
+        }
+#if CONFIG_MUSE_RESEND_NOTES
+        else {
+            ev.fail = (s_turn.asr && s_turn.chat_posted)
+                          ? MUSE_CHAT_FAIL_UNKNOWN
+                          : muse_resend_failure(s_turn.note_status, s_turn.note_up);
+        }
 #endif
+    }
     /* Captions are lossy; the end of a turn, and whether the note got there, must get through. */
     TickType_t wait = (type == MUSE_HATCH_EV_DONE || type == MUSE_HATCH_EV_ERROR || type == MUSE_HATCH_EV_SENT)
                           ? pdMS_TO_TICKS(200)
@@ -1538,7 +1541,7 @@ static void post_chat(const char *text, bool heard_caption)
     }
     send_reset(s_turn.dict_id);
     s_turn.dict_id = 0;
-    while (*text == ' ') {
+    while (*text == ' ' || *text == '\t' || *text == '\r' || *text == '\n') {
         text++;
     }
     if (!*text) {
@@ -1710,7 +1713,14 @@ static bool asr_transcribe(char *out, size_t cap, char *err, size_t errcap)
         ESP_LOGW(TAG, "asr bad reply (%u bytes, %d ms)", (unsigned)s_asr_resp_len, ms);
         return false;
     }
-    if (!text[0]) {
+    const char *first = text;
+    while (*first == ' ' || *first == '\t' || *first == '\r' || *first == '\n') {
+        first++;
+    }
+    if (!*first) {
+        /* Whitespace-only is the same no-speech result as an empty string:
+         * without this it slipped past m-9 and could hold/retry the take
+         * (1.6c review A-1). */
         cJSON_Delete(root);
         strlcpy(err, "ASR EMPTY", errcap);
         ESP_LOGI(TAG, "asr empty transcript (%d ms)", ms);
@@ -1945,7 +1955,9 @@ static int bind_msg(const char *id, cJSON *payload)
 
 static void append_text(msg_t &m, const char *text)
 {
-    size_t add = strlen(text);
+    /* Bounded walk in case a caller ever hands us a longer/non-terminated
+     * buffer (1.6c review D-2); replies are far shorter in practice. */
+    size_t add = strnlen(text, 4096);
     if (s_turn.texts) {
         char *full = s_turn.texts + (&m - s_turn.msgs) * TEXT_MAX;
         if (!m.len) {
@@ -1998,7 +2010,8 @@ static uint32_t silent_frames(const msg_t &m, int idx)
 {
     char line[EV_TEXT];
     if (s_turn.texts) {
-        if (!muse_hatch_caption_at(s_turn.texts + (&m - s_turn.msgs) * TEXT_MAX, 0, line, sizeof(line))) {
+        if (!muse_hatch_caption_at_n(s_turn.texts + (&m - s_turn.msgs) * TEXT_MAX, TEXT_MAX - 1,
+                                     0, line, sizeof(line))) {
             return;
         }
     } else {
@@ -2166,7 +2179,15 @@ static void on_chat_ack(stream_t *s)
 static void hand_sentence(int i, const char *text, size_t unit, size_t buffered, bool last)
 {
     msg_t &m = s_turn.msgs[i];
-    if (unit == 0 || unit > TEXT_MAX) {
+    if (unit == 0) {
+        return;
+    }
+    if (unit > TEXT_MAX) {
+        /* Cannot fit unit_text. Stop this message's speech instead of
+         * retrying the same unit on every pass until timeout (1.6c D-1). */
+        ESP_LOGW(TAG, "message %s speech unit %u exceeds %u bytes; stopping",
+                 m.id, (unsigned)unit, (unsigned)TEXT_MAX);
+        m.tts = TTS_FINISHED;
         return;
     }
     bool first = (s_turn.tts_msg < 0);
@@ -3027,12 +3048,19 @@ extern "C" muse_chat_fail_t muse_chat_turn_failure(void)
     return s_last_fail;
 }
 #endif
+static bool s_last_drop;   /* voice task: muse_chat_turn_dropped() */
+
+extern "C" bool muse_chat_turn_dropped(void)
+{
+    return s_last_drop;
+}
 
 extern "C" void muse_hatch_turn_begin(void)
 {
 #if CONFIG_MUSE_RESEND_NOTES
     s_last_fail = MUSE_CHAT_FAIL_NONE;
 #endif
+    s_last_drop = false;
     uint32_t gen = ++s_gen;
     xStreamBufferReset(s_in);
     drain_out();
@@ -3096,11 +3124,12 @@ extern "C" muse_hatch_ev_t muse_hatch_turn_event(char *text, size_t cap)
     while (xQueueReceive(s_events, &ev, 0) == pdTRUE) {
         if (ev.gen == s_gen.load()) {
             strlcpy(text, ev.text, cap);
-#if CONFIG_MUSE_RESEND_NOTES
             if (ev.type == MUSE_HATCH_EV_ERROR) {
+                s_last_drop = ev.fail == MUSE_CHAT_FAIL_DROP;
+#if CONFIG_MUSE_RESEND_NOTES
                 s_last_fail = ev.fail;
-            }
 #endif
+            }
             return ev.type;
         }
     }
@@ -3132,7 +3161,7 @@ extern "C" bool muse_hatch_turn_caption(size_t played, char *out, size_t cap)
         /* Nothing said yet: the reply's opening page, to read while the speech is on its way. */
         for (int i = 0; i < nmsgs && texts; i++) {
             if (s_turn.msgs[i].len) {
-                return muse_hatch_caption_at(texts + i * TEXT_MAX, 0, out, cap);
+                return muse_hatch_caption_at_n(texts + i * TEXT_MAX, TEXT_MAX - 1, 0, out, cap);
             }
         }
         return false;
@@ -3153,7 +3182,7 @@ extern "C" bool muse_hatch_turn_caption(size_t played, char *out, size_t cap)
         at = len ? len - 1 : 0;
     }
 
-    return muse_hatch_caption_at(text, at, out, cap);
+    return muse_hatch_caption_at_n(text, len, at, out, cap);
 }
 
 extern "C" size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)
