@@ -1934,6 +1934,12 @@ static int bind_msg(const char *id, cJSON *payload)
     msg_t &m = s_turn.msgs[s_turn.nmsgs];
     m = msg_t{};
     strlcpy(m.id, id, sizeof(m.id));
+    if (s_turn.texts) {
+        /* A new message's caption slice must read as empty before its first
+         * delta: psram_alloc is not zeroed and the buffer is reused turn to
+         * turn, so the next turn's streaming loop could see old text. */
+        s_turn.texts[s_turn.nmsgs * TEXT_MAX] = '\0';
+    }
     return s_turn.nmsgs++;
 }
 
@@ -2160,6 +2166,9 @@ static void on_chat_ack(stream_t *s)
 static void hand_sentence(int i, const char *text, size_t unit, size_t buffered, bool last)
 {
     msg_t &m = s_turn.msgs[i];
+    if (unit == 0 || unit > TEXT_MAX) {
+        return;
+    }
     bool first = (s_turn.tts_msg < 0);
     char unit_text[TEXT_MAX + 1];
     memcpy(unit_text, text, unit);
@@ -2214,8 +2223,26 @@ static void start_tts_streaming(void)
         if (s_turn.tts_msg >= 0 && s_turn.tts_msg != i) {
             return;   /* the message before this one is still speaking */
         }
+        if (!m.len) {
+            /* No text for this message yet (or it is empty): the slice may
+             * still hold the previous turn's caption, or uninitialized PSRAM.
+             * Walking it here either speaks stale text or lets a huge strlen
+             * overflow hand_sentence()'s unit_text buffer. */
+            if (m.done && s_turn.tts_msg < 0) {
+                m.tts = TTS_FINISHED;
+                continue;
+            }
+            return;
+        }
         const char *text = s_turn.texts + i * TEXT_MAX;
-        size_t buffered = strlen(text);
+        size_t buffered = strnlen(text, TEXT_MAX - 1);
+        if (m.spoken >= buffered) {
+            if (m.done && s_turn.tts_msg < 0) {
+                m.tts = TTS_FINISHED;
+                continue;
+            }
+            return;
+        }
         size_t unit = 0;
         /* C2: a finished message's tail walks the normal sentence path instead
          * of flushing whole: the next sentence, or the final fragment when no
@@ -2280,7 +2307,8 @@ static void start_tts(void)
             ESP_LOGI(TAG, "speaking message %s (%u chars)", m.id,
                      (unsigned)m.len);
             /* The whole message at once: it is also its own last unit. */
-            if (!muse_tts_speak(s_turn.texts + i * TEXT_MAX, true)) {
+            size_t len = strnlen(s_turn.texts + i * TEXT_MAX, TEXT_MAX - 1);
+            if (!len || !muse_tts_speak(s_turn.texts + i * TEXT_MAX, true)) {
                 /* Nothing is coming back: read the captions at reading pace so
                  * the turn still ends on its own. */
                 s_turn.silent = true;
@@ -2288,7 +2316,7 @@ static void start_tts(void)
             } else {
                 /* The whole message is handed at once; the caption clamp below
                  * is a no-op for it, as it is for streaming's handed sentences. */
-                m.spoken = strlen(s_turn.texts + i * TEXT_MAX);
+                m.spoken = len;
             }
         } else {
             m.pcm_frames = silent_frames(m, i);
@@ -2446,8 +2474,8 @@ static void decode(void)
          * speech, so nothing is settled here. */
         return;
     }
-    const char *text = s_turn.texts ? s_turn.texts + s_turn.tts_msg * TEXT_MAX : "";
-    if (m.done && m.spoken >= strlen(text) && !muse_tts_active()) {
+    size_t text_len = s_turn.texts ? strnlen(s_turn.texts + s_turn.tts_msg * TEXT_MAX, TEXT_MAX - 1) : 0;
+    if (m.done && m.spoken >= text_len && !muse_tts_active()) {
         if (s_turn.kbps == 0) {
             /* Not one frame came back (bad payload, or no service): read the
              * rest at reading pace so the turn still ends on its own;
