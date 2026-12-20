@@ -496,9 +496,9 @@ static void start_fetch(const muse_wc_fetch_list_t *list)
     req->list = *list;
     req->gen = list->cur_gen(list->ctx);
     s_fetch_abort = false;
-    if (xTaskCreateWithCaps(fetch_task, "muse_wc_fetch", WC_TASK_STACK,
-                            req, WC_TASK_PRIO, &s_fetch_task,
-                            MALLOC_CAP_SPIRAM) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(fetch_task, "muse_wc_fetch", WC_TASK_STACK,
+                                        req, WC_TASK_PRIO, &s_fetch_task, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         free(req);
         s_fetch_task = NULL;
         ESP_LOGW(TAG, "no task for word-audio prefetch");

@@ -1987,6 +1987,11 @@ static void frame_tick(lv_timer_t *timer)
     update_status(mode, now);
 }
 
+static uint32_t muse_lv_tick_cb(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
 esp_err_t muse_ui_start(void)
 {
     s_w = muse_board->width;
@@ -2024,6 +2029,11 @@ esp_err_t muse_ui_start(void)
         ESP_LOGE(TAG, "display init failed");
         return ESP_FAIL;
     }
+    /* Read the hardware clock directly instead of relying on esp_timer's task
+     * to feed lv_tick_inc: a TLS handshake on core 0 can be raised above the
+     * tick task's priority and freeze LVGL timers while the UI task on core 1
+     * is still running. */
+    lv_tick_set_cb(muse_lv_tick_cb);
 
     s_image_mutex = xSemaphoreCreateMutex();
     muse_board->display_lock(-1);

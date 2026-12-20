@@ -1107,9 +1107,9 @@ void muse_tts_prewarm(void)
      * most 7 s for the lock, which covers this deadline plus scheduling. */
     s_prewarm_seq = s_client_use_seq;
     s_prewarm_deadline = esp_timer_get_time() + (int64_t)TTS_PREWARM_TIMEOUT_MS * 1000;
-    if (xTaskCreateWithCaps(prewarm_task, "muse_tts_warm", TTS_PREWARM_STACK,
-                            arg, TTS_TASK_PRIO, &s_prewarm_task,
-                            MALLOC_CAP_SPIRAM) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(prewarm_task, "muse_tts_warm", TTS_PREWARM_STACK,
+                                        arg, TTS_TASK_PRIO, &s_prewarm_task, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         free(arg);
         s_prewarm_task = NULL;
     }
@@ -1131,9 +1131,9 @@ bool muse_tts_speak(const char *text, bool last)
     if (!s_task) {
         /* 12 KB of stack does not fit internal RAM here (largest free block was
          * 9 KB on the 185B), so the worker's stack comes from PSRAM. */
-        if (xTaskCreateWithCaps(tts_task, "muse_tts", TTS_TASK_STACK, NULL,
-                                TTS_TASK_PRIO, &s_task,
-                                MALLOC_CAP_SPIRAM) != pdPASS) {
+        if (xTaskCreatePinnedToCoreWithCaps(tts_task, "muse_tts", TTS_TASK_STACK, NULL,
+                                            TTS_TASK_PRIO, &s_task, 0,
+                                            MALLOC_CAP_SPIRAM) != pdPASS) {
             s_task = NULL;
             ESP_LOGW(TAG, "no task for TTS (PSRAM stack)");
             return false;
@@ -1404,9 +1404,9 @@ void muse_speech_test(void)
     }
     s_probe_running = true;
     probe_report(MUSE_SPEECH_TESTING, "Testing...");
-    if (xTaskCreateWithCaps(probe_task, "muse_tts_probe", SPEECH_PROBE_STACK,
-                            (void *)(uintptr_t)s_probe_gen, SPEECH_PROBE_PRIO, NULL,
-                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(probe_task, "muse_tts_probe", SPEECH_PROBE_STACK,
+                                        (void *)(uintptr_t)s_probe_gen, SPEECH_PROBE_PRIO, NULL, 0,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         s_probe_running = false;
         probe_report(MUSE_SPEECH_UNREACHABLE, "No task for the probe");
     }
