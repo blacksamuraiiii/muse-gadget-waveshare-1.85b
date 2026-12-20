@@ -305,8 +305,11 @@ bool muse_audio_play_url(const char *url, muse_audio_play_done_cb_t done, void *
     }
     s_abort = false;
     s_dropped = false;
-    if (xTaskCreateWithCaps(play_task, "muse_aplay", TASK_STACK, req, TASK_PRIO, &s_task,
-                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    /* Runs the HTTPS fetch (TLS), so keep it on core 0 with the other
+     * TLS/HTTP tasks (1.6c review A-3). */
+    if (xTaskCreatePinnedToCoreWithCaps(play_task, "muse_aplay", TASK_STACK, req, TASK_PRIO,
+                                        &s_task, 0,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         free(req->url);
         free(req);
         s_task = NULL;

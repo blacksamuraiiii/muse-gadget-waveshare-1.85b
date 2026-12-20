@@ -57,6 +57,12 @@ CONFIG_LV_FONT_DEFAULT_MONTSERRAT_20=y
 # the concurrency was not). LV_USE_FONT_COMPRESSED therefore stays off
 # here and in simulator/lv_conf.h; see gen_cjk_noto_font.sh's header.
 CONFIG_LV_USE_FONT_COMPRESSED=n
+# Compressed art: the RLE A8 descriptors are shared by every Muse board
+# (and the simulator), so the decoder must be on in this common overlay,
+# not only in the 1.85B one, or the other boards draw them blank.
+CONFIG_LV_USE_RLE=y
+CONFIG_LV_BIN_DECODER_RAM_LOAD=y
+CONFIG_LV_CACHE_DEF_SIZE=131072
 CONFIG_LV_THEME_DEFAULT_DARK=y
 # Print LVGL's warnings to the console, including the expression of a failed
 # assert just before components/muse/CMakeLists.txt's handler aborts.

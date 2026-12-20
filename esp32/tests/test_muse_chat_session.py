@@ -67,6 +67,13 @@ void muse_hatch_tail_words(const char *text, char *out, size_t cap) { strlcpy(ou
 bool muse_hatch_caption_at(const char *text, size_t, char *out, size_t cap) {
     strlcpy(out, text, cap); return text[0];
 }
+bool muse_hatch_caption_at_n(const char *text, size_t cap, size_t, char *out, size_t out_cap) {
+    size_t n = strnlen(text, cap);
+    if (n >= out_cap) n = out_cap ? out_cap - 1 : 0;
+    memcpy(out, text, n);
+    if (out_cap) out[n] = '\0';
+    return n > 0;
+}
 static void turn_finish() { s_turn.phase = P_IDLE; }
 static void turn_fail(const char *) { turn_finish(); }
 static bool ensure_connected() { return true; }

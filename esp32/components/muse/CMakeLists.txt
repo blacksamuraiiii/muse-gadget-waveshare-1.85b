@@ -94,6 +94,14 @@ if(CONFIG_MUSE_ENABLED)
         "muse_wordcards_art_milk.c"
         "muse_wordcards_art_bread.c"
         "muse_wordcards_art_egg.c"
+        "muse_wordcards_art_coat.c"
+        "muse_wordcards_art_scarf.c"
+        "muse_wordcards_art_beanie.c"
+        "muse_wordcards_art_sweater.c"
+        "muse_wordcards_art_dance.c"
+        "muse_wordcards_art_sing.c"
+        "muse_wordcards_art_draw.c"
+        "muse_wordcards_art_cook.c"
         "muse_main_grid_art.c"
         "muse_main_grid_art_crystal_ball.c"
         "muse_main_grid_art_cupcake.c"
@@ -273,7 +281,7 @@ endif()
 set(muse_priv_requires
     esp_timer esp_driver_usb_serial_jtag esp_psram nvs_flash esp_pm esp_event esp_netif
     bt esp-tls mbedtls esp_app_format esp_http_client
-    noise_core minimp3 muse_vstream
+    noise_core minimp3 muse_vstream tinyh264 libvpx_vp8
     esp_lcd esp_adc esp_driver_i2s esp_driver_ledc esp_driver_spi esp_driver_uart esp_wifi
     esp_driver_pcnt efuse
     # The QMI8658 tilt sensor (waveshare/qmi8658, registry component):
@@ -288,16 +296,11 @@ set(muse_priv_requires
 # propagates include paths, so the header is not found even though the source
 # was added. The cost in a Release build is the two libraries' code (~20 KB of a
 # 4 MB slot); the recorder's own code is still compiled only under the switch.
-# The camera is only compiled for the SenseCAP Watcher board; the video
-# decoders are only compiled when CONFIG_MUSE_VIDEO is on (2026-12-20:
-# trimmed for the 1.85B slimming batch, where none of these objects linked).
-if(CONFIG_MUSE_VIDEO)
-    list(APPEND muse_priv_requires tinyh264 libvpx_vp8)
-endif()
-if(CONFIG_MUSE_BOARD_SENSECAP_WATCHER)
-    list(APPEND muse_priv_requires camera)
-endif()
-list(APPEND muse_priv_requires fatfs wear_levelling)
+# tinyh264, libvpx_vp8 and camera stay in the list unconditionally: component
+# requirements are resolved before Kconfig values are visible, so wrapping
+# them in if(CONFIG_MUSE_VIDEO)/BOARD_* leaves a fresh video or Watcher build
+# without the include paths (1.6c review B-2). The 1.85B links none of them.
+list(APPEND muse_priv_requires fatfs wear_levelling camera)
 
 idf_component_register(
     SRCS ${srcs}

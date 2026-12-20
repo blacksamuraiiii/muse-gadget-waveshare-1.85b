@@ -167,6 +167,44 @@ const muse_wordcards_set_t MUSE_WORDCARDS_SETS_TABLE[MUSE_WORDCARDS_SETS] = {
             WC_EMPTY, WC_EMPTY, WC_EMPTY, WC_EMPTY,
         },
     },
+    {
+        "衣物 · Clothes",
+        {
+            /* 2026-12-20 (牛津译林版一年级上册 U8, design confirmed
+             * card by card by the user; mockup
+             * ~/workspace/wordcards-clothes-actions-v11.png). Art
+             * sources differ from the game-icons twenty (see
+             * muse_wordcards_art.h): coat = ARASAAC pictogram 2242
+             * and sweater = ARASAAC 2436, colour pictograms turned
+             * into single-colour masks (CC BY-NC-SA 4.0, attribution
+             * in muse_wordcards_art.h); scarf = MingCute scarf-fill
+             * (Apache-2.0); beanie = game-icons
+             * delapouite/winter-hat (CC BY 3.0). Colours are the
+             * confirmed mockup recolours. */
+            {"coat", "外套", 0x8ec9ff, 20},
+            {"scarf", "围巾", 0xff5c5c, 21},
+            {"beanie", "小便帽", 0xf6cb4b, 22},
+            {"sweater", "毛衣", 0xff8fb3, 23},
+            WC_EMPTY, WC_EMPTY, WC_EMPTY, WC_EMPTY,
+        },
+    },
+    {
+        "动作 · Actions",
+        {
+            /* 2026-12-20 (牛津译林版一年级上册 U7, same confirmation
+             * round as clothes). All four are ARASAAC pictograms
+             * turned into single-colour masks (CC BY-NC-SA 4.0):
+             * dance = 2653 ballerina with the mirror/barre removed
+             * (pink, user-picked), sing = 28657, draw = 11238,
+             * cook = 6985. Generator:
+             * tools/muse/wordcards_art_gen_clothes_actions.py. */
+            {"dance", "跳舞", 0xff8fb3, 24},
+            {"sing", "唱歌", 0x6aa8ff, 25},
+            {"draw", "画画", 0xf6cb4b, 26},
+            {"cook", "做饭", 0xff8c42, 27},
+            WC_EMPTY, WC_EMPTY, WC_EMPTY, WC_EMPTY,
+        },
+    },
 };
 
 int muse_wordcards_offered_sets(void)

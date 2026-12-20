@@ -293,6 +293,7 @@ void muse_hatch_turn_begin(void)
     ++notes;
     if (scenario >= 70) longjmp(finish, 3);
 }
+bool muse_chat_turn_dropped(void) { return false; }
 void muse_hatch_turn_audio(const int16_t *p, size_t n)
 {
     if (verify_pcm) {

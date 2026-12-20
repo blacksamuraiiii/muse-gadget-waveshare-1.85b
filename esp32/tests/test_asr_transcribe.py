@@ -151,6 +151,16 @@ int main(int argc, char **argv) {
         asr_deliver();
         assert(g_posted[0] == '\0' && g_fallbacks == 0 && g_fails == 1);
         assert(s_turn.asr_empty);
+    } else if (c == 8) {
+        /* m-9 / A-1: a whitespace-only transcript is no speech at all. */
+        set_resp("{\"ok\":true,\"text\":\"  \\t\\n \"}");
+        assert(!asr_transcribe(out, sizeof(out), err, sizeof(err)));
+        assert(!strcmp(err, "ASR EMPTY"));
+        reset_flow();
+        set_resp("{\"ok\":true,\"text\":\"  \\t\\n \"}");
+        asr_deliver();
+        assert(g_posted[0] == '\0' && g_fallbacks == 0 && g_fails == 1);
+        assert(s_turn.asr_empty);
     } else {
         return 2;
     }
@@ -210,6 +220,9 @@ int main(int argc, char **argv) {
 
     def test_asr_on_empty_transcript_drops_without_hold(self):
         self.run_case(7)
+
+    def test_whitespace_only_transcript_is_empty_drop(self):
+        self.run_case(8)
 
 
 def shutil_which(name):

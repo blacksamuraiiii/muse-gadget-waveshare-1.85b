@@ -64,6 +64,11 @@
  * instead (tools/muse/gen_cjk_noto_font.sh, 2026-11-21). Keep this 0
  * in sync with CONFIG_LV_USE_FONT_COMPRESSED in devices/sdkconfig.muse. */
 #define LV_USE_FONT_COMPRESSED 0
+/* The shared art descriptors are LVGL RLE-compressed; the simulator must
+ * decode them too (same switches as devices/sdkconfig.muse). */
+#define LV_USE_RLE 1
+#define LV_BIN_DECODER_RAM_LOAD 1
+#define LV_CACHE_DEF_SIZE 131072
 
 #define LV_USE_THEME_DEFAULT 1
 #define LV_THEME_DEFAULT_DARK 1

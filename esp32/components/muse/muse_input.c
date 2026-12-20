@@ -2357,9 +2357,9 @@ esp_err_t muse_input_start(QueueHandle_t queue)
     /* Zeroed memory would leave the duration at 0, and Start on a zero
      * duration does nothing: initialise it to the 05:00 default. */
     muse_countdown_init(&s_countdown);
-    /* Keep user input off core 0: TLS work there can inherit a high priority
-     * from Wi-Fi for a couple of seconds, and button/touch events must not
-     * queue behind it. */
+    /* Keep user input off core 0: the TLS/HTTP tasks are pinned there and a
+     * handshake can occupy it for seconds; button/touch events run on core 1
+     * so they do not queue behind that work. */
     if (xTaskCreatePinnedToCore(input_task, "muse_input", 4096, NULL, 6, &s_input, MUSE_AUDIO_CORE) != pdPASS) {
         return ESP_FAIL;
     }

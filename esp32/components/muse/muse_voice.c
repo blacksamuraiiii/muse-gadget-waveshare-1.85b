@@ -1129,6 +1129,13 @@ static bool finish_note(void)
             }
             return false;
         }
+#else
+        /* Empty/whitespace ASR is a final no-speech result (m-9): do not
+         * hold or resend it even though MUSE_RESEND_NOTES is off. */
+        if (muse_chat_turn_dropped()) {
+            drop_rec();
+            return false;
+        }
 #endif
         hold_rec(s_tried);
         return interrupted;
