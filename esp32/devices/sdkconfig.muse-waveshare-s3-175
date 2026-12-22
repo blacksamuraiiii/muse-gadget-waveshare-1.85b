@@ -63,3 +63,8 @@ CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 # actually slept, and how long each power lock kept the chip awake.
 CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 CONFIG_PM_PROFILING=y
+
+# LVGL keeps decoded RLE/A8 art in its image cache; boards with PSRAM can
+# spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
+# globally and would come out of internal RAM on no-PSRAM boards).
+CONFIG_LV_CACHE_DEF_SIZE=131072

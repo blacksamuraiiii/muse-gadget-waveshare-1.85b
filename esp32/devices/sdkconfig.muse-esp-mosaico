@@ -57,3 +57,8 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 # with ESP_ERR_OTA_VALIDATE_FAILED.
 # CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT is not set
 # CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set
+
+# LVGL keeps decoded RLE/A8 art in its image cache; boards with PSRAM can
+# spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
+# globally and would come out of internal RAM on no-PSRAM boards).
+CONFIG_LV_CACHE_DEF_SIZE=131072

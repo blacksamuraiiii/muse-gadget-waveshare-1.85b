@@ -7,6 +7,7 @@
 
 | 文件 | 内容 |
 |---|---|
+| `20261222-1.6d评审修补说明.md` | 1.6e 测试版：1.6d 评审 B-1（LVGL 图片缓存按板：PSRAM 板 131072、无 PSRAM 板 0）、`LV_LOG_LEVEL` WARN→ERROR（LVGL 9.5 `lv_bin_decoder.c:1130` riscv format 错）、`muse_input.c` 非 PM include 修复；185b 1.6e 编译/刷机/启动日志实测；c6-206 与 ai-passport 构建阻塞；ASR 网关占位名改「彤彤」及探测验证 |
 | `20261220-单词卡片合入与1.6c评审修补.md` | 1.6d 测试版：合入 muse 单词卡片衣物/动作两组（set 9/10）+ 听力 28 词 + TTS 预缓存（腾讯云实测 8 词生成、公网 word=1 命中）；1.6c 评审修补 B-1（RLE 配置移公共）、B-2（依赖恢复无条件）、C-1（v8→v9 迁移 host 用例）、A-1/m-9（纯空白转写 DROP，含 RESEND=n 构建）、D-1/D-2/A-2/A-3；固件 0x371000 余 0x8f000、模拟器与 host 验证、未验项 |
 | `20261220-固件精简与掩码迁移执行记录.md` | 1.6c 测试版：按 forum 建议的零风险配置、LVGL RLE 美术、test_reply 门控、依赖裁剪、描红掩码 uint64/v9 迁移、1.6b 两 Minor；体积实测（app 余量 61,440 → 585,728 B）、验证与未验项 |
 | `20261206-倒计时NVS持久化说明.md` | 倒计时 NVS 持久化（分支 `feat/countdown-nvs-20261206`，评审 M-1）：运行中/暂停的倒计时写 NVS（`cd_state` / `cd_target` / `cd_remain`），重启与深睡后恢复（目标已过按倒计时响、目标在未来重 arm、暂停冻住剩余）；启动按种类响铃（闹钟 due 与倒计时 FIRED 的区分、平局归闹钟）；另含 M-2（响铃停止 harness 补 fake）、m-1（BOOT 离开滚轮页先保存）、m-3（倒计时滚轮轮距改回 126px）、m-2（注释同步 1.5.5e） |

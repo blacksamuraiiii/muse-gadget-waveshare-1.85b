@@ -48,3 +48,8 @@ CONFIG_MUSE_HATCH_COMPACT_BUFFERS=y
 
 # Set your SDK token in build-muse-waveshare-s3-lcd128/sdkconfig (ignored by
 # Git), not here.
+
+# LVGL keeps decoded RLE/A8 art in its image cache; boards with PSRAM can
+# spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
+# globally and would come out of internal RAM on no-PSRAM boards).
+CONFIG_LV_CACHE_DEF_SIZE=131072

@@ -31,3 +31,8 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_MODE_QUAD=n
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+
+# LVGL keeps decoded RLE/A8 art in its image cache; boards with PSRAM can
+# spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
+# globally and would come out of internal RAM on no-PSRAM boards).
+CONFIG_LV_CACHE_DEF_SIZE=131072

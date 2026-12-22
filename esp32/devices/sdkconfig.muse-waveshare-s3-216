@@ -83,3 +83,8 @@ CONFIG_PM_PROFILING=y
 # NOTE vs the 1.75C overlay: no CONFIG_ESPTOOLPY_FLASHSIZE override. The 1.75C
 # board carries 32 MB flash; this one carries 16 MB, which is the muse default
 # (partitions_muse.csv needs 16 MB or more).
+
+# LVGL keeps decoded RLE/A8 art in its image cache; boards with PSRAM can
+# spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
+# globally and would come out of internal RAM on no-PSRAM boards).
+CONFIG_LV_CACHE_DEF_SIZE=131072

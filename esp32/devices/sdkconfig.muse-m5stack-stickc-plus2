@@ -42,3 +42,8 @@ CONFIG_BTDM_CTRL_MODE_BTDM=n
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # Two-button menu.
 CONFIG_LV_FONT_MONTSERRAT_12=y
+
+# LVGL keeps decoded RLE/A8 art in its image cache; boards with PSRAM can
+# spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
+# globally and would come out of internal RAM on no-PSRAM boards).
+CONFIG_LV_CACHE_DEF_SIZE=131072

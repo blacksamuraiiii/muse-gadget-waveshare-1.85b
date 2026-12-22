@@ -31,10 +31,12 @@
 #include "esp_timer.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#if CONFIG_PM_ENABLE
+/* Both headers are needed even without CONFIG_PM_ENABLE: the boot log reads
+ * esp_sleep_get_wakeup_causes() and the test console's "pmdump" calls
+ * esp_pm_dump_locks(), which is always linked and returns
+ * ESP_ERR_NOT_SUPPORTED without PM (no-PSRAM boards build without it). */
 #include "esp_pm.h"
 #include "esp_sleep.h"
-#endif
 
 #include "muse_battery.h"
 #include "muse_ble.h"
