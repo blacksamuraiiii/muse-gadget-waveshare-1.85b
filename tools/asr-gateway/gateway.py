@@ -13,6 +13,8 @@
                 返回 {text, raw_text, asr_ms, truncated}
   GET  /health  模型与纠错配置状态，免鉴权
   GET  /recent  Bearer token 鉴权；内存环形最近 100 条识别记录
+  GET  /logs    Bearer token 鉴权；按月落盘的 JSONL 识别记录
+                ?month=YYYY-MM 下载整月；不带参数列出可拉取月份
 
 环境变量：
   ASR_TOKEN               必填，未设置拒绝启动（fail closed）
@@ -28,8 +30,12 @@
                           0 时只折叠毛的重复、不动妈妈（真喊妈妈场景）
   NUM_THREADS             默认 2
   MAX_AUDIO_S             默认 60
+  LOG_DIR                 按月 JSONL 记录目录，默认 /app/logs；
+                         设为空串关闭落盘
+  LOG_RETENTION_MONTHS    保留月数（含当月），默认 12
 
-日志打到 stdout，不写音频文件落盘。
+stdout 打运行日志；识别记录按 JSONL 落盘到 LOG_DIR（不进仓库、
+不存音频），权限 0600，按月轮转并按保留月数清理。
 """
 import array
 import collections
@@ -43,6 +49,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 # ---------- 配置 ----------
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,6 +67,12 @@ CORRECTIONS_FILE = os.environ.get("CORRECTIONS_FILE", os.path.join(_HERE, "corre
 CORRECT_MAMA = os.environ.get("CORRECT_MAMA_TO_MAOMAO", "1") not in ("0", "false", "False", "")
 NUM_THREADS = int(os.environ.get("NUM_THREADS", "2"))
 MAX_AUDIO_S = float(os.environ.get("MAX_AUDIO_S", "60"))
+LOG_DIR = os.environ.get("LOG_DIR", os.path.join(_HERE, "logs"))
+_LOG_RETENTION_RAW = os.environ.get("LOG_RETENTION_MONTHS", "12")
+try:
+    LOG_RETENTION_MONTHS = max(1, int(_LOG_RETENTION_RAW))
+except ValueError:
+    LOG_RETENTION_MONTHS = 12
 
 RECENT = collections.deque(maxlen=100)
 RECENT_LOCK = threading.Lock()
@@ -67,6 +80,107 @@ RECENT_LOCK = threading.Lock()
 
 def log(msg):
     print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+# ---------- 识别记录落盘（按月轮转） ----------
+class AsrLog:
+    """每条识别记录一行 JSON 追加到 asr-YYYY-MM.jsonl。
+
+    只记文本、耗时和音频时长，不存音频（童音不长期留云）。文件 0600、
+    目录 0700（与 .env token 同级）；按月轮转，只保留最近
+    retention_months 个月（含当月）。写失败由调用方兜住，不能影响 /asr。
+    """
+
+    _NAME_RE = re.compile(r"^asr-(\d{4})-(\d{2})\.jsonl$")
+    _MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+    def __init__(self, directory, retention_months=12):
+        self.directory = directory or ""
+        self.retention_months = max(1, int(retention_months))
+        self.lock = threading.Lock()
+        self._ready = False
+
+    def _ensure_dir(self):
+        if not self.directory or self._ready:
+            return
+        os.makedirs(self.directory, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(self.directory, 0o700)
+        except OSError:
+            pass
+        self._ready = True
+
+    def _paths(self):
+        if not self.directory or not os.path.isdir(self.directory):
+            return []
+        return [os.path.join(self.directory, n)
+                for n in os.listdir(self.directory)
+                if self._NAME_RE.match(n)]
+
+    def _prune(self, lt):
+        cur = lt.tm_year * 12 + (lt.tm_mon - 1)
+        for path in self._paths():
+            m = self._NAME_RE.match(os.path.basename(path))
+            if not m:
+                continue
+            idx = int(m.group(1)) * 12 + (int(m.group(2)) - 1)
+            if idx <= cur - self.retention_months:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+    def record(self, entry, now=None):
+        if not self.directory:
+            return
+        now = time.time() if now is None else now
+        lt = time.localtime(now)
+        name = f"asr-{lt.tm_year:04d}-{lt.tm_mon:02d}.jsonl"
+        path = os.path.join(self.directory, name)
+        line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.lock:
+            self._ensure_dir()
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                os.write(fd, line)
+            finally:
+                os.close(fd)
+            self._prune(lt)
+
+    def list_files(self):
+        with self.lock:
+            out = []
+            for path in self._paths():
+                m = self._NAME_RE.match(os.path.basename(path))
+                if not m:
+                    continue
+                try:
+                    size = os.path.getsize(path)
+                except OSError:
+                    continue
+                out.append({
+                    "name": os.path.basename(path),
+                    "month": f"{m.group(1)}-{m.group(2)}",
+                    "size": size,
+                })
+            out.sort(key=lambda f: f["month"], reverse=True)
+            return out
+
+    def read_month(self, month):
+        if not self._MONTH_RE.match(month or ""):
+            return None
+        path = os.path.join(self.directory, f"asr-{month}.jsonl")
+        if not os.path.isfile(path):
+            return None
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
+
+LOG = AsrLog(LOG_DIR, LOG_RETENTION_MONTHS)
 
 
 # ---------- ASR ----------
@@ -354,8 +468,17 @@ class Handler(BaseHTTPRequestHandler):
     def _authed(self):
         return self.headers.get("Authorization", "") == f"Bearer {ASR_TOKEN}"
 
+    def _send_bytes(self, code, body, content_type):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        if self.path == "/health":
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/health":
             self._send_json(200, {
                 "ok": True,
                 "model_dir": MODEL_DIR,
@@ -364,17 +487,31 @@ class Handler(BaseHTTPRequestHandler):
                 "corrections": len(CORRECTIONS.ensure()),
                 "correct_mama_to_maomao": CORRECT_MAMA,
             })
-        elif self.path == "/recent":
+        elif path == "/recent":
             if not self._authed():
                 return self._send_json(401, {"error": "unauthorized"})
             with RECENT_LOCK:
                 items = list(RECENT)
             self._send_json(200, {"items": items})
+        elif path == "/logs":
+            if not self._authed():
+                return self._send_json(401, {"error": "unauthorized"})
+            params = parse_qs(parsed.query)
+            month = (params.get("month") or [None])[0]
+            if month is None:
+                return self._send_json(200, {
+                    "files": LOG.list_files(),
+                    "retention_months": LOG.retention_months,
+                })
+            data = LOG.read_month(month)
+            if data is None:
+                return self._send_json(404, {"error": "log month not found"})
+            return self._send_bytes(200, data, "application/x-ndjson; charset=utf-8")
         else:
             self._send_json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/asr":
+        if urlparse(self.path).path != "/asr":
             return self._send_json(404, {"error": "not found"})
         if not self._authed():
             return self._send_json(401, {"error": "unauthorized"})
@@ -416,14 +553,20 @@ class Handler(BaseHTTPRequestHandler):
             "asr_ms": asr_ms,
             "truncated": truncated,
         }
+        entry = {
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "raw_text": raw_text,
+            "text": text,
+            "asr_ms": asr_ms,
+            "audio_s": round(audio_s, 2),
+            "truncated": truncated,
+        }
         with RECENT_LOCK:
-            RECENT.append({
-                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "raw_text": raw_text,
-                "text": text,
-                "asr_ms": asr_ms,
-                "audio_s": round(audio_s, 2),
-            })
+            RECENT.append(entry)
+        try:
+            LOG.record(entry)
+        except OSError as e:
+            log(f"log record failed: {type(e).__name__}: {e}")
         log(f"asr audio={audio_s:.1f}s asr_ms={asr_ms} "
             f"truncated={truncated} text={text!r}")
         self._send_json(200, result)

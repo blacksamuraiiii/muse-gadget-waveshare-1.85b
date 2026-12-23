@@ -56,6 +56,7 @@
 #include <string.h>
 
 #include "muse_pet_model.h"
+#include "muse_pet_text.h"
 
 /* Day N as a UTC epoch: 00:00 plus a bit, so the value is unambiguously
  * inside that day. MUSE_PET_DAY_OFFSET_SECONDS is 8*3600 (local midnight),
@@ -70,6 +71,47 @@ static muse_pet_result_t apply(muse_pet_model_t *m, muse_pet_action_t a,
                                int32_t day, int32_t arg)
 {
     return muse_pet_model_apply(m, a, day_now(day), 0, arg);
+}
+
+/* --- fortune deck v3 invariants (thread_01a2a12f, 2026-12-23) --- */
+static int utf8_chars(const char *s)
+{
+    int n = 0;
+    for (; s && *s; s++) {
+        if (((unsigned char)*s & 0xC0u) != 0x80u) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static int trigram_bits(const char *p)
+{
+    if (!strncmp(p, "乾", 3) || !strncmp(p, "天", 3)) return 7;
+    if (!strncmp(p, "兑", 3) || !strncmp(p, "泽", 3)) return 3;
+    if (!strncmp(p, "离", 3) || !strncmp(p, "火", 3)) return 5;
+    if (!strncmp(p, "震", 3) || !strncmp(p, "雷", 3)) return 1;
+    if (!strncmp(p, "巽", 3) || !strncmp(p, "风", 3)) return 6;
+    if (!strncmp(p, "坎", 3) || !strncmp(p, "水", 3)) return 2;
+    if (!strncmp(p, "艮", 3) || !strncmp(p, "山", 3)) return 4;
+    if (!strncmp(p, "坤", 3) || !strncmp(p, "地", 3)) return 0;
+    return -1;
+}
+
+static uint8_t gua_expected_mask(const char *gua)
+{
+    int upper, lower;
+    if (strncmp(gua + 3, "为", 3) == 0) {
+        upper = trigram_bits(gua);
+        lower = upper;
+    } else {
+        upper = trigram_bits(gua);
+        lower = trigram_bits(gua + 3);
+    }
+    if (upper < 0 || lower < 0) {
+        return 0xFFu;
+    }
+    return (uint8_t)((upper << 3) | lower);
 }
 
 int main(void)
@@ -801,6 +843,33 @@ int main(void)
     uint64_t round_mask = 0;
     muse_pet_tracing_today(&loaded, day_now(d1), &round_mask);
     assert(round_mask == 0x20000403ULL);
+
+    /* --- fortune deck v3 (thread_01a2a12f, 2026-12-23) ---------------- */
+    assert(muse_pet_fortune_count() == 30u);
+    assert(muse_pet_fortune_count() == MUSE_PET_FORTUNES);
+    unsigned grade_big = 0, grade_mid = 0, grade_small = 0;
+    for (uint32_t i = 0; i < MUSE_PET_FORTUNES; i++) {
+        const char *grade = muse_pet_fortune_grade(i);
+        const char *gua = muse_pet_fortune_gua_name(i);
+        const char *bian = muse_pet_fortune_bian_name(i);
+        assert(grade && gua && bian);
+        if (!strcmp(grade, "大吉")) grade_big++;
+        else if (!strcmp(grade, "中吉")) grade_mid++;
+        else if (!strcmp(grade, "小吉")) grade_small++;
+        else assert(0 && "unknown fortune grade");
+        uint8_t mask = muse_pet_fortune_yao_mask(i);
+        assert(mask < 64u);
+        assert(mask == gua_expected_mask(gua));
+        assert(muse_pet_fortune_dong_yao(i) < 6u);
+        assert(utf8_chars(bian) >= 3 && utf8_chars(bian) <= 4);
+        for (uint32_t ln = 0; ln < 4; ln++) {
+            const char *s = muse_pet_fortune_line(i, ln);
+            assert(s && utf8_chars(s) >= 5 && utf8_chars(s) <= 8);
+        }
+        assert(muse_pet_fortune_line(i, 4) == NULL);
+    }
+    assert(grade_big == 8u && grade_mid == 12u && grade_small == 10u);
+    assert(muse_pet_fortune_grade(MUSE_PET_FORTUNES) == NULL);
 
     printf("ok\n");
     return 0;

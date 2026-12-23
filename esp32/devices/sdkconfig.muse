@@ -67,13 +67,14 @@ CONFIG_LV_USE_FONT_COMPRESSED=n
 CONFIG_LV_USE_RLE=y
 CONFIG_LV_BIN_DECODER_RAM_LOAD=y
 CONFIG_LV_THEME_DEFAULT_DARK=y
-# Print LVGL's errors to the console, including the expression of a failed
+# Print LVGL warnings to the console, including the expression of a failed
 # assert just before components/muse/CMakeLists.txt's handler aborts.
-# WARN is compiled out: LVGL 9.5.0's lv_bin_decoder.c logs a 4-bit bitfield
-# with LV_PRIu32 ("lu" on riscv32), which breaks -Werror=format on the C6/Muse
-# boards now that LV_USE_RLE is in this common overlay (2026-12-22, 1.6e).
+# riscv32 boards override this to ERROR: LVGL 9.5.0's lv_bin_decoder.c logs
+# a 4-bit bitfield with LV_PRIu32 ("lu" on riscv32), which breaks
+# -Werror=format now that LV_USE_RLE is in this common overlay (2026-12-23,
+# 1.6e review E-3: narrow the override back to the riscv boards only).
 CONFIG_LV_USE_LOG=y
-CONFIG_LV_LOG_LEVEL_ERROR=y
+CONFIG_LV_LOG_LEVEL_WARN=y
 CONFIG_LV_LOG_PRINTF=y
 
 # NimBLE: Link's pairing service and Muse's phone setup service share one

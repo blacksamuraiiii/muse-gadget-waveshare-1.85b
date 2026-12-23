@@ -2172,9 +2172,15 @@ static bool console_command(char *line, bool whole)
                 muse_pet_model_t s;
                 if (muse_pet_snapshot(&s) && s.fortune_day >= 0) {
                     const char *g = muse_pet_fortune_grade(s.fortune);
-                    const char *t = muse_pet_fortune_text(s.fortune);
-                    printf("@pet fortune grade=%s text=%s\n",
-                           g ? g : "?", t ? t : "?");
+                    const char *gua = muse_pet_fortune_gua_name(s.fortune);
+                    const char *l1 = muse_pet_fortune_line(s.fortune, 0);
+                    const char *l2 = muse_pet_fortune_line(s.fortune, 1);
+                    const char *l3 = muse_pet_fortune_line(s.fortune, 2);
+                    const char *l4 = muse_pet_fortune_line(s.fortune, 3);
+                    printf("@pet fortune grade=%s gua=%s lines=%s/%s/%s/%s\n",
+                           g ? g : "?", gua ? gua : "?",
+                           l1 ? l1 : "", l2 ? l2 : "",
+                           l3 ? l3 : "", l4 ? l4 : "");
                     fflush(stdout);
                 }
             }

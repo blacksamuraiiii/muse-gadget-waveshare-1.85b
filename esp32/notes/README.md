@@ -7,6 +7,7 @@
 
 | 文件 | 内容 |
 |---|---|
+| `20261223-运势v3与1.6e评审修补说明.md` | 1.6f 测试版：今日运势 v3（30 张卡、六爻卦象/动爻红点/断卦句/四句判词、v33 版面）；1.6e 评审 E-3（LV_LOG_LEVEL 恢复 WARN，仅 riscv 板 ERROR）、过期 notes 回填、cache=0 板构建；ASR 网关识别记录按月 JSONL 落盘 + `/logs`（Bearer）与腾讯云部署验证 |
 | `20261222-1.6d评审修补说明.md` | 1.6e 测试版：1.6d 评审 B-1（LVGL 图片缓存按板：PSRAM 板 131072、无 PSRAM 板 0）、`LV_LOG_LEVEL` WARN→ERROR（LVGL 9.5 `lv_bin_decoder.c:1130` riscv format 错）、`muse_input.c` 非 PM include 修复；185b 1.6e 编译/刷机/启动日志实测；c6-206 与 ai-passport 构建阻塞；ASR 网关占位名改「彤彤」及探测验证 |
 | `20261220-单词卡片合入与1.6c评审修补.md` | 1.6d 测试版：合入 muse 单词卡片衣物/动作两组（set 9/10）+ 听力 28 词 + TTS 预缓存（腾讯云实测 8 词生成、公网 word=1 命中）；1.6c 评审修补 B-1（RLE 配置移公共）、B-2（依赖恢复无条件）、C-1（v8→v9 迁移 host 用例）、A-1/m-9（纯空白转写 DROP，含 RESEND=n 构建）、D-1/D-2/A-2/A-3；固件 0x371000 余 0x8f000、模拟器与 host 验证、未验项 |
 | `20261220-固件精简与掩码迁移执行记录.md` | 1.6c 测试版：按 forum 建议的零风险配置、LVGL RLE 美术、test_reply 门控、依赖裁剪、描红掩码 uint64/v9 迁移、1.6b 两 Minor；体积实测（app 余量 61,440 → 585,728 B）、验证与未验项 |

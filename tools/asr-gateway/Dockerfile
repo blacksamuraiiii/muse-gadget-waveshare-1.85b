@@ -8,6 +8,8 @@ ENV ASR_HOST=0.0.0.0 \
     ASR_PORT=8766 \
     MODEL_DIR=/models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03 \
     HOTWORDS_FILE=/app/hotwords.txt \
-    CORRECTIONS_FILE=/app/corrections.txt
+    CORRECTIONS_FILE=/app/corrections.txt \
+    LOG_DIR=/app/logs \
+    TZ=Asia/Shanghai
 EXPOSE 8766
 CMD ["python3", "gateway.py"]

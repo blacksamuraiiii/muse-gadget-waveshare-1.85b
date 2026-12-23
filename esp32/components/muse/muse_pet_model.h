@@ -100,7 +100,7 @@
  * reasoning as MUSE_PET_JIAOBEI_LEDGER_MAX (B2). */
 #define MUSE_PET_LUCKYWHEEL_LEDGER_MAX 999999u
 #define MUSE_PET_DECAY_PER_DAY 20u     /* living cost, per calendar day */
-#define MUSE_PET_FORTUNES 20u          /* fortune cards in muse_pet_text.c */
+#define MUSE_PET_FORTUNES 30u          /* fortune cards in muse_pet_text.c (v3, 2026-12-23) */
 
 /*
  * Score -> coin conversion (user decision 2026-11-01, corrected the same
@@ -193,7 +193,7 @@ typedef struct {
     int32_t feed_day;            /* day of the current feed cap, -1 = none */
     uint32_t feed_mask;          /* bits 0..5: that food already paid today */
     int32_t fortune_day;         /* day of the current fortune, -1 = never */
-    uint32_t fortune;            /* 0..19, valid only if fortune_day >= 0 */
+    uint32_t fortune;            /* 0..29, valid only if fortune_day >= 0 */
     int32_t decay_day;           /* last day living cost was settled, -1 = none */
     uint32_t decay_notice;       /* amount to announce once, 0 = nothing pending */
     int32_t sudoku_day;          /* day of the sudoku ledger, -1 = none */

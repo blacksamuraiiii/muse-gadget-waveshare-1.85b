@@ -40,6 +40,7 @@ class PetEconomyTest(unittest.TestCase):
                  "-I", str(ROOT / "components" / "muse"),
                  str(ROOT / "tests" / "pet_economy_harness.c"),
                  str(ROOT / "components" / "muse" / "muse_pet_model.c"),
+                 str(ROOT / "components" / "muse" / "muse_pet_text.c"),
                  "-o", str(binary)],
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

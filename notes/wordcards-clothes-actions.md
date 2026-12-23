@@ -42,8 +42,7 @@ ARASAAC 彩色白卡（与旧卡风格不搭），最后定为「ARASAAC 彩图�
 运行时从 ARASAAC / Iconify 下载原图重跑（原图二进制不入库），
 生成未压缩 A8 数组后用 `esp32/tools/muse/rle_art.py` 压缩，
 与现有 20 张同格式（`LV_IMAGE_FLAGS_COMPRESSED`）。
-注意 1.6c 评审 B-1：RLE 只在 1.85B overlay 开启，其他板/模拟器
-可能空白——新 8 张与旧 20 张同病，未另搞一套，修 B-1 时一并覆盖。
+（原 B-1 跨板空白警告已过期删除：RLE 配置 1.6d 移入公共 overlay，缓存 1.6e 起按板设置。）
 8 张压缩后合计约 44.7 KB（未压缩 128 KB）。
 
 ## TTS 预缓存（腾讯云 muse-tts）

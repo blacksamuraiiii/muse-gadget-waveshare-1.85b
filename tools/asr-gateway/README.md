@@ -15,6 +15,9 @@ X-ASR 1.5% → 规则纠错 0.6%、称呼「毛毛」认对 13/36 → 33/36，
   板子只用 `text`；`raw_text` 供对照排障。
 - `GET /health`：模型/纠错配置状态，免鉴权。
 - `GET /recent`：Bearer 鉴权，最近 100 条识别记录（内存环形）。
+- `GET /logs`：Bearer 鉴权，识别记录按 JSONL 落盘：不带参数列出
+  可拉取月份（`{files:[{name,month,size}], retention_months}`），
+  `?month=YYYY-MM` 下载整月原文件（`application/x-ndjson`）。
 
 流水线：重采样到 16k → 首尾静音裁剪（低阈值、保留 400ms 垫，
 防切孩子轻声起止音节）→ X-ASR（真热词开、权重默认 0.5，
@@ -126,5 +129,12 @@ python3 retest36.py --gateway http://127.0.0.1:8766 --phase0-dir ../asr-phase0-2
   孩子轻声起止音节，核心错字率 0.6%→2.4%；现参数峰值 2%、
   垫 400ms，与不裁剪同分。
 - 纠错表：改 `corrections.txt` 同样热加载，不用重启。
-- 日志打 stdout（docker logs / journalctl），不落盘音频；
-  `/recent` 只在内存，重启即清。
+- 日志：stdout（docker logs / journalctl）之外，每条识别记录追加一行
+  JSON 到 `LOG_DIR/asr-YYYY-MM.jsonl`（默认 `/app/logs`，compose 挂
+  `./logs`）：`time`/`raw_text`/`text`/`asr_ms`/`audio_s`/`truncated`。
+  文件 0600、目录 0700，按月轮转，默认保留 12 个月
+  （`LOG_RETENTION_MONTHS`）；不存音频。写盘失败只打 stdout 警告，
+  不影响 `/asr`。`/recent` 仍保留（内存环形 100 条，重启即清）。
+- 月度热词分析：`GET /logs`（Bearer token）列文件、`GET /logs?month=YYYY-MM`
+  拉整月 JSONL；`/recent` 也可看最近 100 条。候选热词/纠错由参考
+  `raw_text` 与 `text` 的差分和高频新词产生，人工过目后才进热词表。

@@ -188,28 +188,43 @@
     (256 * MUSE_FORTUNE_ART_DISPLAY_PX / MUSE_FORTUNE_ART_PX)
 #define IC_GAME_CHOICE 100
 #define IC_HAND_RESULT 130
+/* Fortune v3 (v33 mockup, 2026-12-23): the card moved up and grew to
+ * 300x176 at y=84; children use card-relative coordinates (card origin
+ * 30,84). Left column holds the six-line hexagram, gua name and the
+ * moving-line sentence; right column holds the grade and four verse
+ * lines; a vertical divider at screen x=128 separates them. */
+#define IC_FORTUNE_CARD_X 30
 #define IC_FORTUNE_CARD_W 300
-#define IC_FORTUNE_CARD_H 160
-#define IC_FORTUNE_CARD_Y 114
-/* The gold rule under the grade (v2, user request 2026-11-01): it is
- * the grade's own underline, exactly as wide as the grade draws (2-char
- * grade at 2x = 64 px, 1-char grade = 32 px), NOT a fixed 200 px divider.
- * Its width is set by fortune_layout() from the measured grade width, so
- * it can never drift from the text above it. It is 4 px and not 2 because
- * it scales with the grade (2x). */
-#define IC_FORTUNE_RULE_H 4
-/* Optical lift of the card's content group (user report 2026-11-01,
- * measured on a photo of the real page): dead centring left 38 px above
- * the grade's ink against 26 px under the body, which reads as "the text
- * sits low". The whole group moves up by this many px; 12 was the first
- * step and the user asked for 4 px more the same day, so a 2-line body
- * now ends up 10 px from the card's top edge and 42 px from its bottom. */
-#define IC_FORTUNE_GROUP_BIAS 16
-/* Grade size: the firmware carries exactly one CJK face (16 px, see
- * muse_font.h). 512 = 2.0x, i.e. the 大吉 line draws 32 px tall. The
- * glyphs are the 16 px face upscaled, so the edges are a touch soft --
- * the price of NOT adding a second font (user decision 2026-11-01). */
-#define IC_FORTUNE_GRADE_SCALE 512
+#define IC_FORTUNE_CARD_H 176
+#define IC_FORTUNE_CARD_Y 84
+#define IC_FORTUNE_LEFT_CX 79          /* screen x */
+#define IC_FORTUNE_RIGHT_CX 229        /* screen x */
+#define IC_FORTUNE_DIVIDER_X (128 - 1 - IC_FORTUNE_CARD_X) /* 2 px, centre 128 */
+#define IC_FORTUNE_DIVIDER_Y0 (100 - IC_FORTUNE_CARD_Y)
+#define IC_FORTUNE_DIVIDER_H (244 - 100 + 1)
+#define IC_FORTUNE_YAO_W 36
+#define IC_FORTUNE_YAO_H 5
+#define IC_FORTUNE_YAO_PITCH 10
+#define IC_FORTUNE_YAO_YIN_W 15        /* (36 - 6) / 2, 6 px centre gap */
+#define IC_FORTUNE_YAO_X (IC_FORTUNE_LEFT_CX - IC_FORTUNE_YAO_W / 2 - IC_FORTUNE_CARD_X)
+#define IC_FORTUNE_YAO_Y0 (112 - IC_FORTUNE_CARD_Y)
+#define IC_FORTUNE_DOT_SIZE 6
+#define IC_FORTUNE_DOT_X (IC_FORTUNE_LEFT_CX + IC_FORTUNE_YAO_W / 2 + 6 - IC_FORTUNE_CARD_X)
+#define IC_FORTUNE_GUA_W 98            /* spans the whole left column */
+#define IC_FORTUNE_GUA_Y (188 - 2 - IC_FORTUNE_CARD_Y)
+#define IC_FORTUNE_DUAN_Y0 (214 - 4 - IC_FORTUNE_CARD_Y)
+#define IC_FORTUNE_DUAN_Y1 (232 - 4 - IC_FORTUNE_CARD_Y)
+#define IC_FORTUNE_RIGHT_W 140
+#define IC_FORTUNE_RIGHT_X (IC_FORTUNE_RIGHT_CX - IC_FORTUNE_CARD_X - IC_FORTUNE_RIGHT_W / 2)
+#define IC_FORTUNE_GRADE_Y (104 + 17 - 10 - IC_FORTUNE_CARD_Y) /* drawn ink centre */
+#define IC_FORTUNE_LINE_Y0 (156 - 2 - IC_FORTUNE_CARD_Y)
+#define IC_FORTUNE_LINE_PITCH 24
+/* The firmware carries one CJK face (16 px, line box 20). The v33 mockup
+ * sizes are drawn through transform_scale: grade 36 px (576), moving-line
+ * sentence 12 px (192), bottom hint 14 px (224). */
+#define IC_FORTUNE_GRADE_SCALE 576
+#define IC_FORTUNE_SMALL_SCALE 192
+#define IC_FORTUNE_DIM_SCALE 224
 
 /* --- timing (design §5.5: ~2s total, never over 3s) --- */
 #define IC_SHAKE_MS 1000
@@ -296,8 +311,12 @@ static lv_obj_t *s_game_result_lbl, *s_game_streak_lbl, *s_game_chant_lbl;
 static lv_obj_t *s_game_hint_lbl;
 static lv_obj_t *s_game_coins_lbl;
 static bool s_storage_noted, s_unready_noted;
-static lv_obj_t *s_fortune_card, *s_fortune_grade, *s_fortune_rule,
-    *s_fortune_body;
+static lv_obj_t *s_fortune_card, *s_fortune_grade, *s_fortune_hint;
+static lv_obj_t *s_fortune_divider;
+static lv_obj_t *s_fortune_yao[6][2]; /* [row from top][left/right segment] */
+static lv_obj_t *s_fortune_dot;
+static lv_obj_t *s_fortune_gua, *s_fortune_duan1, *s_fortune_duan2;
+static lv_obj_t *s_fortune_line[4];
 /* A draw request is in flight: the card shows "抽取中..." until any
  * PET_FORTUNE feedback lands (drain_feedback clears it). Without it,
  * a re-entry after a same-day draw would flash "今天还没抽签" while
@@ -1067,80 +1086,143 @@ static void game_tick(void)
     }
 }
 
-/* --- fortune subpage --- */
-/* Fortune card layout (v2, user request 2026-11-01): grade + rule +
- * body are ONE group, centred horizontally and lifted optically in the
- * 300x160 card. The group height is measured, not fixed: the grade
- * draws 32 px (16 px face at 2x), then 8 px, the 4 px rule, 12 px, then
- * the body at its real wrapped height (font line height 20 + line
- * space 6 = 26 px per line). So a 2-line body groups to 108 px; a
- * 1-line body groups to 82 px. The grade label's BOX stays 16 px tall
- * and is drawn scaled about its centre, so its box top is group_top + 8
- * for a drawn top of group_top. The rule's width is the grade's drawn
- * width: label box width x the 2x scale. Callers must set both texts
- * first; this only measures and positions.
- *
- * Optical lift (user report 2026-11-01, from a photo of the real page):
- * dead centring left 38 px of air above the grade's ink and 26 px under
- * the body, which reads as the text sitting low. The group therefore
- * sits IC_FORTUNE_GROUP_BIAS px above the geometric centre -- with the
- * bias at 16 a 2-line body groups to top 10, i.e. 10 px above and 42 px
- * below. */
-static void fortune_layout(void)
+/* --- fortune subpage (v3, v33 mockup 2026-12-23) --- */
+/* Card 300x176 at y=84 with two columns split by a vertical rule:
+ * left = six yao bars (yang full, yin split), moving-line dot, gua name
+ * and the two-line moving-line sentence; right = 36 px grade and four
+ * 16 px verse lines, pre-broken (<=8 chars) and never wrapped. When
+ * there is no card for today (or a draw is in flight) the columns are
+ * hidden and one centred hint says why. */
+static void fortune_set_content_hidden(bool hidden)
 {
-    if (!s_fortune_card || !s_fortune_grade || !s_fortune_rule ||
-        !s_fortune_body) {
-        return;
+    lv_obj_t *objs[5] = { s_fortune_divider, s_fortune_gua,
+                          s_fortune_duan1, s_fortune_duan2, s_fortune_grade };
+    for (unsigned i = 0; i < 5; i++) {
+        if (!objs[i]) {
+            continue;
+        }
+        if (hidden) {
+            lv_obj_add_flag(objs[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(objs[i], LV_OBJ_FLAG_HIDDEN);
+        }
     }
-    lv_obj_update_layout(s_fortune_card);
-    lv_coord_t body_h = lv_obj_get_height(s_fortune_body);
-    if (body_h <= 0) {
-        body_h = 26;
+    for (int i = 0; i < 6; i++) {
+        for (int j = 0; j < 2; j++) {
+            if (!s_fortune_yao[i][j]) {
+                continue;
+            }
+            if (hidden) {
+                lv_obj_add_flag(s_fortune_yao[i][j], LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_remove_flag(s_fortune_yao[i][j], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
     }
-    lv_coord_t grade_w = lv_obj_get_width(s_fortune_grade) *
-                         (IC_FORTUNE_GRADE_SCALE / 256);
-    lv_coord_t group_h = 32 + 8 + IC_FORTUNE_RULE_H + 12 + body_h;
-    lv_coord_t top = (IC_FORTUNE_CARD_H - group_h) / 2 - IC_FORTUNE_GROUP_BIAS;
-    if (top < 0) {
-        top = 0;
+    if (s_fortune_dot) {
+        if (hidden) {
+            lv_obj_add_flag(s_fortune_dot, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(s_fortune_dot, LV_OBJ_FLAG_HIDDEN);
+        }
     }
-    lv_obj_align(s_fortune_grade, LV_ALIGN_TOP_MID, 0, top + 8);
-    lv_obj_set_size(s_fortune_rule, grade_w, IC_FORTUNE_RULE_H);
-    lv_obj_align(s_fortune_rule, LV_ALIGN_TOP_MID, 0, top + 40);
-    lv_obj_align(s_fortune_body, LV_ALIGN_TOP_MID, 0, top + 56);
+    for (int i = 0; i < 4; i++) {
+        if (!s_fortune_line[i]) {
+            continue;
+        }
+        if (hidden) {
+            lv_obj_add_flag(s_fortune_line[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(s_fortune_line[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
 }
 
-/* Day-aware since 2026-11-14 (the draw went from +20/day to -5/day,
- * later -2/day from 2026-11-16, once a day, same draw all day): the stored grade is today's only
- * when fortune_day IS today. A stale snapshot (yesterday's draw, or
- * no draw yet) shows "今天还没抽签", not yesterday's card; a request
- * in flight shows "抽取中..." instead. */
-static void show_fortune_card(void)
+static void fortune_show_placeholder(const char *text)
 {
-    if (!s_have_snap) {
-        lv_label_set_text(s_fortune_grade, "-");
-        lv_label_set_text(s_fortune_body, "抽取中...");
-        fortune_layout();
+    if (!s_fortune_card || !s_fortune_hint) {
         return;
     }
-    if (s_fortune_pending) {
-        lv_label_set_text(s_fortune_grade, "-");
-        lv_label_set_text(s_fortune_body, "抽取中...");
-        fortune_layout();
+    fortune_set_content_hidden(true);
+    lv_label_set_text(s_fortune_hint, text);
+    lv_obj_remove_flag(s_fortune_hint, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void fortune_show_card(uint32_t index)
+{
+    const char *grade = muse_pet_fortune_grade(index);
+    const char *gua = muse_pet_fortune_gua_name(index);
+    const char *bian = muse_pet_fortune_bian_name(index);
+    if (!grade || !gua || !bian) {
+        fortune_show_placeholder("今天还没抽签");
+        return;
+    }
+    uint8_t mask = muse_pet_fortune_yao_mask(index);
+    uint8_t dong = muse_pet_fortune_dong_yao(index);
+    if (dong > 5u) {
+        dong = 0u;
+    }
+    lv_obj_add_flag(s_fortune_hint, LV_OBJ_FLAG_HIDDEN);
+    fortune_set_content_hidden(false);
+    lv_label_set_text(s_fortune_grade, grade);
+    lv_label_set_text(s_fortune_gua, gua);
+    /* Row 0 is the top line (bit 5), row 5 the bottom line (bit 0). */
+    uint8_t dong_row = (uint8_t)(5u - dong);
+    for (int row = 0; row < 6; row++) {
+        bool yang = ((mask >> (5 - row)) & 1u) != 0;
+        int y = IC_FORTUNE_YAO_Y0 + row * IC_FORTUNE_YAO_PITCH;
+        lv_obj_t *l = s_fortune_yao[row][0];
+        lv_obj_t *r = s_fortune_yao[row][1];
+        if (yang) {
+            lv_obj_set_size(l, IC_FORTUNE_YAO_W, IC_FORTUNE_YAO_H);
+            lv_obj_set_pos(l, IC_FORTUNE_YAO_X, y);
+            lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_set_size(l, IC_FORTUNE_YAO_YIN_W, IC_FORTUNE_YAO_H);
+            lv_obj_set_pos(l, IC_FORTUNE_YAO_X, y);
+            lv_obj_set_size(r, IC_FORTUNE_YAO_YIN_W, IC_FORTUNE_YAO_H);
+            lv_obj_set_pos(r, IC_FORTUNE_YAO_X + IC_FORTUNE_YAO_W - IC_FORTUNE_YAO_YIN_W, y);
+            lv_obj_remove_flag(r, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    lv_obj_set_pos(s_fortune_dot, IC_FORTUNE_DOT_X,
+                   IC_FORTUNE_YAO_Y0 + (int)dong_row * IC_FORTUNE_YAO_PITCH);
+    lv_obj_remove_flag(s_fortune_dot, LV_OBJ_FLAG_HIDDEN);
+    /* Short gua name: 乾为天 -> 乾, 地天泰 -> 泰 (drop the two trigram chars). */
+    char short_gua[8];
+    if (strncmp(gua + 3, "为", 3) == 0) {
+        memcpy(short_gua, gua, 3);
+        short_gua[3] = '\0';
+    } else {
+        snprintf(short_gua, sizeof(short_gua), "%s", gua + 6);
+    }
+    static const char *const k_move_no[6] = { "初", "二", "三", "四", "五", "上" };
+    char duan[48];
+    snprintf(duan, sizeof(duan), "%s卦%s爻动", short_gua, k_move_no[dong]);
+    lv_label_set_text(s_fortune_duan1, duan);
+    snprintf(duan, sizeof(duan), "变%s", bian);
+    lv_label_set_text(s_fortune_duan2, duan);
+    for (int i = 0; i < 4; i++) {
+        const char *line = muse_pet_fortune_line(index, (uint32_t)i);
+        lv_label_set_text(s_fortune_line[i], line ? line : "");
+    }
+}
+
+/* Day-aware since 2026-11-14: the stored card is today's only when
+ * fortune_day IS today. A stale snapshot (yesterday's draw, or no draw
+ * yet) shows "今天还没抽签"; a request in flight shows "抽取中...". */
+static void show_fortune_card(void)
+{
+    if (!s_have_snap || s_fortune_pending) {
+        fortune_show_placeholder("抽取中...");
         return;
     }
     int32_t today = muse_pet_day((int64_t)time(NULL), NULL);
     if (s_snap.fortune_day < 0 || s_snap.fortune_day != today) {
-        lv_label_set_text(s_fortune_grade, "-");
-        lv_label_set_text(s_fortune_body, "今天还没抽签");
-        fortune_layout();
+        fortune_show_placeholder("今天还没抽签");
         return;
     }
-    const char *grade = muse_pet_fortune_grade(s_snap.fortune);
-    const char *text = muse_pet_fortune_text(s_snap.fortune);
-    lv_label_set_text(s_fortune_grade, grade ? grade : "吉");
-    lv_label_set_text(s_fortune_body, text ? text : "");
-    fortune_layout();
+    fortune_show_card(s_snap.fortune);
 }
 
 static void on_fortune_open(lv_event_t *e)
@@ -2320,82 +2402,124 @@ static void build_fortune_sub(void)
 static void build_fortune(void)
 {
     page_header(s_fortune_page, "今日运势", on_back);
-    /* Dark unified card (design v22): CARD background, no beige paper,
-     * no upstream left/right split. The card is 300x160 at y = 114.
-     * v2 (user request 2026-11-01, mockup fortune-mockup-v2): grade +
-     * rule + body are ONE group, centred vertically and horizontally in
-     * the card -- not two halves. fortune_layout() measures the body
-     * height after every text change and positions the group from it,
-     * so a body that wraps to a different line count stays centred
-     * instead of leaving dead space at the card's bottom. The rule is
-     * the grade's own underline (width = grade drawn width), not a
-     * section divider.
-     * The grade label's BOX stays 16 px tall (the only CJK face in the
-     * firmware); transform_scale 2x around its centre makes it DRAW 32 px
-     * (2026-11-01, user request "与下方文字一起居中" + "不要引入新字体，
-     * 单纯放大"). The upscaled 16 px glyphs are a little soft at the
-     * edges -- the accepted trade for not shipping a second font; the
-     * same mechanism scales the sudoku side strips. Body in white at
-     * 16 px, line spacing 6. */
+    /* v3 card (v33 mockup): FORTUNE_CARD purple, children placed in
+     * card-relative coordinates (padding pinned to 0). */
     s_fortune_card = lv_obj_create(s_fortune_page);
     lv_obj_set_size(s_fortune_card, IC_FORTUNE_CARD_W, IC_FORTUNE_CARD_H);
-    lv_obj_set_pos(s_fortune_card, (360 - IC_FORTUNE_CARD_W) / 2,
-                   IC_FORTUNE_CARD_Y);
+    lv_obj_set_pos(s_fortune_card, IC_FORTUNE_CARD_X, IC_FORTUNE_CARD_Y);
     lv_obj_set_style_bg_opa(s_fortune_card, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_fortune_card, lv_color_hex(MUSE_THEME_CARD), 0);
+    lv_obj_set_style_bg_color(s_fortune_card, lv_color_hex(MUSE_THEME_FORTUNE_CARD), 0);
     lv_obj_set_style_radius(s_fortune_card, IC_RADIUS, 0);
     lv_obj_set_style_border_width(s_fortune_card, 0, 0);
+    lv_obj_set_style_pad_all(s_fortune_card, 0, 0);
     lv_obj_remove_flag(s_fortune_card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_fortune_card, LV_OBJ_FLAG_CLICKABLE);
+
+    s_fortune_divider = lv_obj_create(s_fortune_card);
+    lv_obj_set_size(s_fortune_divider, 2, IC_FORTUNE_DIVIDER_H);
+    lv_obj_set_pos(s_fortune_divider, IC_FORTUNE_DIVIDER_X, IC_FORTUNE_DIVIDER_Y0);
+    lv_obj_set_style_bg_opa(s_fortune_divider, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_fortune_divider, lv_color_hex(MUSE_THEME_FORTUNE_RULE), 0);
+    lv_obj_set_style_radius(s_fortune_divider, 1, 0);
+    lv_obj_set_style_border_width(s_fortune_divider, 0, 0);
+    lv_obj_remove_flag(s_fortune_divider, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_fortune_divider, LV_OBJ_FLAG_CLICKABLE);
+
+    for (int i = 0; i < 6; i++) {
+        for (int j = 0; j < 2; j++) {
+            lv_obj_t *b = lv_obj_create(s_fortune_card);
+            lv_obj_set_size(b, j == 0 ? IC_FORTUNE_YAO_W : IC_FORTUNE_YAO_YIN_W,
+                            IC_FORTUNE_YAO_H);
+            lv_obj_set_pos(b, IC_FORTUNE_YAO_X,
+                           IC_FORTUNE_YAO_Y0 + i * IC_FORTUNE_YAO_PITCH);
+            lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(b, lv_color_hex(MUSE_THEME_GOLD), 0);
+            lv_obj_set_style_radius(b, 2, 0);
+            lv_obj_set_style_border_width(b, 0, 0);
+            lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
+            s_fortune_yao[i][j] = b;
+        }
+    }
+
+    s_fortune_dot = lv_obj_create(s_fortune_card);
+    lv_obj_set_size(s_fortune_dot, IC_FORTUNE_DOT_SIZE, IC_FORTUNE_DOT_SIZE);
+    lv_obj_set_pos(s_fortune_dot, IC_FORTUNE_DOT_X, IC_FORTUNE_YAO_Y0);
+    lv_obj_set_style_bg_opa(s_fortune_dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_fortune_dot, lv_color_hex(MUSE_THEME_DANGER), 0);
+    lv_obj_set_style_radius(s_fortune_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(s_fortune_dot, 0, 0);
+    lv_obj_remove_flag(s_fortune_dot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_fortune_dot, LV_OBJ_FLAG_CLICKABLE);
+
+    s_fortune_gua = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_GOLD, "");
+    lv_obj_set_width(s_fortune_gua, IC_FORTUNE_GUA_W);
+    lv_label_set_long_mode(s_fortune_gua, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_style_text_align(s_fortune_gua, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_fortune_gua, 0, IC_FORTUNE_GUA_Y);
+
+    s_fortune_duan1 = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_DIM, "");
+    lv_obj_set_width(s_fortune_duan1, IC_FORTUNE_GUA_W);
+    lv_label_set_long_mode(s_fortune_duan1, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_style_text_align(s_fortune_duan1, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_fortune_duan1, 0, IC_FORTUNE_DUAN_Y0);
+    lv_obj_set_style_transform_pivot_x(s_fortune_duan1, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_fortune_duan1, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale_x(s_fortune_duan1, IC_FORTUNE_SMALL_SCALE, 0);
+    lv_obj_set_style_transform_scale_y(s_fortune_duan1, IC_FORTUNE_SMALL_SCALE, 0);
+
+    s_fortune_duan2 = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_DIM, "");
+    lv_obj_set_width(s_fortune_duan2, IC_FORTUNE_GUA_W);
+    lv_label_set_long_mode(s_fortune_duan2, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_style_text_align(s_fortune_duan2, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_fortune_duan2, 0, IC_FORTUNE_DUAN_Y1);
+    lv_obj_set_style_transform_pivot_x(s_fortune_duan2, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_fortune_duan2, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale_x(s_fortune_duan2, IC_FORTUNE_SMALL_SCALE, 0);
+    lv_obj_set_style_transform_scale_y(s_fortune_duan2, IC_FORTUNE_SMALL_SCALE, 0);
+
     s_fortune_grade = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_GOLD, "-");
-    lv_obj_align(s_fortune_grade, LV_ALIGN_TOP_MID, 0, 28);
-    /* Scale about the label's own centre, so growing it does not push the
-     * text off the card's centreline. */
+    lv_obj_set_width(s_fortune_grade, IC_FORTUNE_RIGHT_W);
+    lv_label_set_long_mode(s_fortune_grade, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_style_text_align(s_fortune_grade, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_fortune_grade, IC_FORTUNE_RIGHT_X, IC_FORTUNE_GRADE_Y);
     lv_obj_set_style_transform_pivot_x(s_fortune_grade, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(s_fortune_grade, LV_PCT(50), 0);
     lv_obj_set_style_transform_scale_x(s_fortune_grade, IC_FORTUNE_GRADE_SCALE, 0);
     lv_obj_set_style_transform_scale_y(s_fortune_grade, IC_FORTUNE_GRADE_SCALE, 0);
-    /* Short gold rule under the grade: purely decorative, so it is a plain
-     * container strip at 47% gold (bg_opa 120), not a line object. Its
-     * width is NOT fixed here: fortune_layout() sets it to the grade's
-     * drawn width every time the texts change (v2 underline rule). The
-     * initial aligns below are placeholders; fortune_layout() at the end
-     * of this function positions grade, rule and body as one group. */
-    s_fortune_rule = lv_obj_create(s_fortune_card);
-    lv_obj_set_size(s_fortune_rule, 64, IC_FORTUNE_RULE_H);
-    lv_obj_align(s_fortune_rule, LV_ALIGN_TOP_MID, 0, 76);
-    lv_obj_set_style_bg_opa(s_fortune_rule, 120, 0);  /* 47% gold */
-    lv_obj_set_style_bg_color(s_fortune_rule, lv_color_hex(MUSE_THEME_GOLD), 0);
-    lv_obj_set_style_radius(s_fortune_rule, IC_FORTUNE_RULE_H / 2, 0);  /* pill ends */
-    lv_obj_set_style_border_width(s_fortune_rule, 0, 0);
-    lv_obj_remove_flag(s_fortune_rule, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_remove_flag(s_fortune_rule, LV_OBJ_FLAG_CLICKABLE);
-    s_fortune_body = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_TEXT, "");
-    lv_label_set_long_mode(s_fortune_body, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(s_fortune_body, IC_FORTUNE_CARD_W - 32);
-    lv_obj_set_style_text_line_space(s_fortune_body, 6, 0);
-    lv_obj_set_style_text_align(s_fortune_body, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_fortune_body, LV_ALIGN_TOP_MID, 0, 97);
-    /* Rule line: TOP slot (y = 84), the same slot the 喂饭 subpage's
-     * rule line uses (user request 2026-11-01: "同喂饭那句的位置").
-     * It is read before the card, and it keeps the bottom free
-     * for the coin line alone. Card sits at 114 (300x160, ends 274) --
-     * 14 px under this line and 28 px above the coin row. The draw
-     * costs 5 coins a day and can be drawn only once a day (user
-     * decision 2026-11-14): the old "每天+20，同日再抽无效" is gone
-     * with the +20 reward. Copy is the shortened one, DIM colour
-     * unchanged; ~148 px wide, far inside the 316 px chord at y = 94. */
+
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *l = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_TEXT, "");
+        lv_obj_set_width(l, IC_FORTUNE_RIGHT_W);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(l, IC_FORTUNE_RIGHT_X,
+                       IC_FORTUNE_LINE_Y0 + i * IC_FORTUNE_LINE_PITCH);
+        s_fortune_line[i] = l;
+    }
+
+    s_fortune_hint = label(s_fortune_card, muse_font_cjk(), MUSE_THEME_DIM, "");
+    lv_obj_set_width(s_fortune_hint, IC_FORTUNE_CARD_W - 40);
+    lv_label_set_long_mode(s_fortune_hint, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_style_text_align(s_fortune_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_fortune_hint, 20, 78);
+
+    /* Draw cost line moved below the card (v33): y=272, DIM 14 px via
+     * transform_scale 224 (the only CJK face is 16 px). */
     char rule_text[40];
     snprintf(rule_text, sizeof(rule_text), "每天抽一次，每次 -%u 金币",
              (unsigned)MUSE_PET_FORTUNE_COST);
     lv_obj_t *rule = label(s_fortune_page, muse_font_cjk(), MUSE_THEME_DIM,
                            rule_text);
-    lv_obj_align(rule, LV_ALIGN_TOP_MID, 0, 84);
-    /* Coin line: same slot as the main / feed / mini-game pages (y = 302),
-     * so all interaction pages end the same way (2026-11-01, "统一页面
-     * 内容"). Written by refresh_status() from the snapshot. */
+    lv_obj_align(rule, LV_ALIGN_TOP_MID, 0, 269);
+    lv_obj_set_style_transform_pivot_x(rule, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(rule, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale_x(rule, IC_FORTUNE_DIM_SCALE, 0);
+    lv_obj_set_style_transform_scale_y(rule, IC_FORTUNE_DIM_SCALE, 0);
+    /* Coin line: same slot as every other interaction page (y = 302). */
     s_fortune_coins = label(s_fortune_page, muse_font_cjk(), MUSE_THEME_TEXT, "金币 --/100");
     lv_obj_align(s_fortune_coins, LV_ALIGN_TOP_MID, 0, 302);
-    fortune_layout();
+    fortune_show_placeholder("今天还没抽签");
 }
 
 /* --- public API --- */

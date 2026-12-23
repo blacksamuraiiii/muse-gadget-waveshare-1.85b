@@ -27,6 +27,8 @@ muse-simulator.ppm
 .workbuddy
 # Assistant workspace data (session notes, memory), not part of the firmware.
 .workbuddy-ai/
+# ASR gateway monthly text logs (runtime data, never committed)
+/tools/asr-gateway/logs/
 
 # Local service secrets (Azure Speech key and region for tts-server).
 tts-server/.env

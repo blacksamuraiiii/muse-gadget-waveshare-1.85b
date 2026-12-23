@@ -20,6 +20,10 @@
 #define MUSE_THEME_WARN        0xffb45c
 #define MUSE_THEME_DANGER      0xff5c5c
 #define MUSE_THEME_GOLD        0xf6cb4b
+/* Fortune card v33 (2026-12-23): the approved mockup uses a brighter purple
+ * card with a light-purple divider; both live here with the other tokens. */
+#define MUSE_THEME_FORTUNE_CARD 0x3a30a0
+#define MUSE_THEME_FORTUNE_RULE 0x5a50b4
 /* The speaker hint's lit and unlit golds (muse_ui.c). */
 #define MUSE_THEME_GOLD_HI     0xffd060
 #define MUSE_THEME_GOLD_LO     0x8b7845

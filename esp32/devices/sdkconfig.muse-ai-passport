@@ -105,3 +105,7 @@ CONFIG_LWIP_TCP_WND_DEFAULT=5760
 # No PSRAM here: LVGL's decoded-image cache would come out of internal RAM,
 # so keep it off (2026-12-22, 1.6d review B-1).
 CONFIG_LV_CACHE_DEF_SIZE=0
+# riscv32: LVGL 9.5 lv_bin_decoder.c logs a 4-bit bitfield with %lu,
+# breaking -Werror=format if WARN is on; keep LVGL log at ERROR on
+# riscv boards only (2026-12-23, 1.6e review E-3).
+CONFIG_LV_LOG_LEVEL_ERROR=y
