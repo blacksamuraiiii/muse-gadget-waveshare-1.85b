@@ -40,6 +40,7 @@ static bool s_have_nvs;
 static muse_diag_run_t s_cur;
 static uint32_t s_saved_int, s_saved_psram, s_saved_stack;
 static int64_t s_last_save_us;
+static bool s_first_pending;   /* the first improvement saves at once, not after 60 s */
 static uint32_t s_ticks;
 
 static const char *reset_name(esp_reset_reason_t r)
@@ -130,6 +131,7 @@ void muse_diag_boot(void)
     s_saved_psram = s_cur.heap_min_psram;
     s_saved_stack = s_cur.stack_min;
     s_last_save_us = esp_timer_get_time();
+    s_first_pending = true;
 
     if (have_prev) {
         ESP_LOGW(TAG, "boot=%lu reset=%s resets=[%s] prev run: heap_int_min=%luK "
@@ -160,8 +162,8 @@ static void sample_stacks(void)
     const UBaseType_t n = uxTaskGetSystemState(s_tasks, SCAN_MAX, NULL);
     for (UBaseType_t i = 0; i < n; i++) {
         const char *name = s_tasks[i].pcTaskName;
-        if (!name || strncmp(name, "IDLE", 4) == 0) {
-            continue;   /* idle tasks are sized to idle, never the alarm */
+        if (!name || strncmp(name, "IDLE", 4) == 0 || strncmp(name, "ipc", 3) == 0) {
+            continue;   /* idle and the two IPC tasks are sized to idle, never the alarm */
         }
         const uint32_t bytes = (uint32_t)s_tasks[i].usStackHighWaterMark * sizeof(StackType_t);
         if (bytes < s_cur.stack_min) {
@@ -196,7 +198,8 @@ void muse_diag_tick(void)
                        || (s_saved_psram && s_cur.heap_min_psram + 4096u < s_saved_psram)
                        || (s_cur.stack_min != UINT32_MAX
                            && s_saved_stack - s_cur.stack_min >= 64u);
-    if (worse && esp_timer_get_time() - s_last_save_us >= 60 * 1000 * 1000) {
+    if (worse && (s_first_pending || esp_timer_get_time() - s_last_save_us >= 60 * 1000 * 1000)) {
         save_run();
+        s_first_pending = false;
     }
 }
