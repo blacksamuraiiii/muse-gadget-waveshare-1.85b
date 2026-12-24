@@ -860,8 +860,19 @@ int main(void)
         uint8_t mask = muse_pet_fortune_yao_mask(i);
         assert(mask < 64u);
         assert(mask == gua_expected_mask(gua));
-        assert(muse_pet_fortune_dong_yao(i) < 6u);
+        uint8_t dong = muse_pet_fortune_dong_yao(i);
+        assert(dong < 6u);
+        /* Names are 3 (地天泰, 乾为天) or 4 (火天大有) characters. The duan
+         * sentence takes the short name as gua+6 (drops two 3-byte trigram
+         * chars), so a shorter name would read past its terminator. */
+        assert(utf8_chars(gua) >= 3 && utf8_chars(gua) <= 4);
+        assert(strlen(gua) >= 9);
         assert(utf8_chars(bian) >= 3 && utf8_chars(bian) <= 4);
+        /* 变卦 consistency (review thread_01a2a325 Minor): flipping the moving
+         * line of yao_mask must yield the hexagram the card names as bian. */
+        uint8_t bian_mask = gua_expected_mask(bian);
+        assert(bian_mask != 0xFFu);
+        assert(bian_mask == (uint8_t)(mask ^ (1u << dong)));
         for (uint32_t ln = 0; ln < 4; ln++) {
             const char *s = muse_pet_fortune_line(i, ln);
             assert(s && utf8_chars(s) >= 5 && utf8_chars(s) <= 8);

@@ -1232,8 +1232,9 @@ static void on_fortune_open(lv_event_t *e)
      * and opens the subpage (design §5.2: direct reveal, no fake shuffle,
      * no separate "draw" button on the subpage). A same-day repeat
      * returns PET_FORTUNE_SAME and shows the same card -- that IS the
-     * designed behaviour, not a bug. Since 2026-11-14 the draw costs
-     * 5 coins; a balance under 5 returns PET_POOR and draws nothing. */
+     * designed behaviour, not a bug. The draw costs
+     * MUSE_PET_FORTUNE_COST (2) coins; a balance under it returns PET_POOR
+     * and draws nothing. */
     if (!muse_pet_request(PET_FORTUNE)) {
         write_pet_caption("互动未就绪");
         return;
@@ -1474,7 +1475,7 @@ static void drain_feedback(void)
                 }
                 write_pet_caption(buf);
             } else if (fb.result == PET_POOR) {
-                /* The draw costs 5 coins (2026-11-14); under 5 the
+                /* The draw costs MUSE_PET_FORTUNE_COST coins; under that the
                  * worker draws nothing, so the card stays on
                  * "今天还没抽签" and the caption explains why. */
                 snprintf(buf, sizeof(buf), "金币不够，抽签要 %u 枚",

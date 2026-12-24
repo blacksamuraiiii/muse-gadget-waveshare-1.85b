@@ -230,10 +230,10 @@ static void luckywheel_roll(muse_pet_model_t *s, int32_t day)
 
 /* The day's fortune card, a pure function of the day number (user
  * decision 2026-11-14): the same day always draws the same card, on any
- * board, with no random input. A Fibonacci hash, not day % 20: the plain
- * remainder cycles the 20 cards in order over 20 days, which reads as
- * rigged; the hash spreads consecutive days across the deck (15 distinct
- * cards over 20 consecutive days, checked in the host test). */
+ * board, with no random input. A Fibonacci hash, not day % count: the
+ * plain remainder cycles the cards in order one per day, which reads as
+ * rigged; the hash spreads consecutive days across the deck (checked in
+ * the host test). */
 static uint32_t fortune_for_day(int32_t day)
 {
     return ((uint32_t)day * 2654435761u) % MUSE_PET_FORTUNES;

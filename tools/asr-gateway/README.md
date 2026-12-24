@@ -132,9 +132,12 @@ python3 retest36.py --gateway http://127.0.0.1:8766 --phase0-dir ../asr-phase0-2
 - 日志：stdout（docker logs / journalctl）之外，每条识别记录追加一行
   JSON 到 `LOG_DIR/asr-YYYY-MM.jsonl`（默认 `/app/logs`，compose 挂
   `./logs`）：`time`/`raw_text`/`text`/`asr_ms`/`audio_s`/`truncated`。
-  文件 0600、目录 0700，按月轮转，默认保留 12 个月
-  （`LOG_RETENTION_MONTHS`）；不存音频。写盘失败只打 stdout 警告，
-  不影响 `/asr`。`/recent` 仍保留（内存环形 100 条，重启即清）。
+  文件 0600、目录 0700（容器内 root 所有：宿主机非 root 读不了，要直接
+  看文件得 `sudo`；正常拉取走下一行的 `/logs`），按月轮转，默认保留
+  12 个月（`LOG_RETENTION_MONTHS`）；不存音频。落盘在响应发出之后，
+  单月超过 `LOG_MAX_MONTH_BYTES`（默认 64 MiB）`/logs` 返回 413；
+  写盘失败只打 stdout 警告，不影响 `/asr`。`/recent` 仍保留（内存环形
+  100 条，重启即清）。
 - 月度热词分析：`GET /logs`（Bearer token）列文件、`GET /logs?month=YYYY-MM`
   拉整月 JSONL；`/recent` 也可看最近 100 条。候选热词/纠错由参考
   `raw_text` 与 `text` 的差分和高频新词产生，人工过目后才进热词表。

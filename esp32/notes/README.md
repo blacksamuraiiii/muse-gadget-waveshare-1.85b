@@ -7,6 +7,7 @@
 
 | 文件 | 内容 |
 |---|---|
+| `20261224-1.6g死机诊断与上游摘取说明.md` | 1.6g 测试版：死机诊断（`muse_diag.c`：NVS 记 boot 次数 / 最近 8 次 reset reason / 上轮 heap 与任务栈最低；启动 WARN 行；心跳 5 s 采样，显著下降才写 NVS）＋ 185b 触摸自愈（CST816S 连续 I2C 读失败 40 次报错、100 次起 bus reset + TP_RST 脉冲 + DisAutoSleep 恢复、每 200 次重试）；上游摘取 d6363b7（LVGL 分配器 32 KB main SRAM 地板，5 项 host 测试）；1.6f 评审 Minor 收尾（过期注释、变卦一致性/卦名断言、notes 归属与 .top 目录名、ASR 网关 7 条，test_logs 8 项） |
 | `20261223-运势v3与1.6e评审修补说明.md` | 1.6f 测试版：今日运势 v3（30 张卡、六爻卦象/动爻红点/断卦句/四句判词、v33 版面）；1.6e 评审 E-3（LV_LOG_LEVEL 恢复 WARN，仅 riscv 板 ERROR）、过期 notes 回填、cache=0 板构建；ASR 网关识别记录按月 JSONL 落盘 + `/logs`（Bearer）与腾讯云部署验证 |
 | `20261222-1.6d评审修补说明.md` | 1.6e 测试版：1.6d 评审 B-1（LVGL 图片缓存按板：PSRAM 板 131072、无 PSRAM 板 0）、`LV_LOG_LEVEL` WARN→ERROR（LVGL 9.5 `lv_bin_decoder.c:1130` riscv format 错）、`muse_input.c` 非 PM include 修复；185b 1.6e 编译/刷机/启动日志实测；c6-206 与 ai-passport 构建阻塞；ASR 网关占位名改「彤彤」及探测验证 |
 | `20261220-单词卡片合入与1.6c评审修补.md` | 1.6d 测试版：合入 muse 单词卡片衣物/动作两组（set 9/10）+ 听力 28 词 + TTS 预缓存（腾讯云实测 8 词生成、公网 word=1 命中）；1.6c 评审修补 B-1（RLE 配置移公共）、B-2（依赖恢复无条件）、C-1（v8→v9 迁移 host 用例）、A-1/m-9（纯空白转写 DROP，含 RESEND=n 构建）、D-1/D-2/A-2/A-3；固件 0x371000 余 0x8f000、模拟器与 host 验证、未验项 |

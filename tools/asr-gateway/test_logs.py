@@ -2,6 +2,7 @@
 """AsrLog 与 GET /logs 单元测试：python3 test_logs.py（不依赖 sherpa-onnx）"""
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -52,6 +53,57 @@ class AsrLogTest(unittest.TestCase):
         log.record({"text": "x"})
         self.assertEqual(log.list_files(), [])
 
+    def test_disabled_dir_read_month_ignores_cwd_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "asr-2026-12.jsonl"), "w", encoding="utf-8") as f:
+                f.write("{}\n")
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                log = gateway.AsrLog("", retention_months=2)
+                self.assertIsNone(log.read_month("2026-12"))
+            finally:
+                os.chdir(old)
+
+    def test_symlink_month_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            secret = os.path.join(tmp, "secret.txt")
+            with open(secret, "w", encoding="utf-8") as f:
+                f.write("secret\n")
+            d = os.path.join(tmp, "logs")
+            os.makedirs(d)
+            os.symlink(secret, os.path.join(d, "asr-2026-12.jsonl"))
+            log = gateway.AsrLog(d, retention_months=3)
+            self.assertEqual(log.list_files(), [])
+            self.assertIsNone(log.read_month("2026-12"))
+
+    def test_dir_removed_while_running_is_recreated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "logs")
+            log = gateway.AsrLog(d, retention_months=2)
+            log.record({"text": "一"}, now=_ts(2026, 12))
+            shutil.rmtree(d)
+            log.record({"text": "二"}, now=_ts(2026, 12))
+            self.assertTrue(os.path.isdir(d))
+            self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700)
+            self.assertIn("二".encode("utf-8"), log.read_month("2026-12"))
+
+    def test_future_month_files_pruned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fut = os.path.join(tmp, "asr-2027-03.jsonl")
+            with open(fut, "w", encoding="utf-8") as f:
+                f.write("{}\n")
+            log = gateway.AsrLog(tmp, retention_months=2)
+            log.record({"text": "十二月"}, now=_ts(2026, 12))
+            self.assertFalse(os.path.exists(fut))
+
+    def test_month_over_limit_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = gateway.AsrLog(tmp, retention_months=2, max_month_bytes=8)
+            log.record({"text": "x" * 8}, now=_ts(2026, 12))
+            with self.assertRaises(gateway.MonthLogTooLarge):
+                log.read_month("2026-12")
+
     def test_http_logs_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             old_log = gateway.LOG
@@ -89,6 +141,14 @@ class AsrLogTest(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as cm:
                     urllib.request.urlopen(req)
                 self.assertEqual(cm.exception.code, 404)
+                gateway.LOG = gateway.AsrLog(os.path.join(tmp, "big"), 3, max_month_bytes=8)
+                gateway.LOG.record({"text": "x" * 16}, now=_ts(2026, 12))
+                req = urllib.request.Request(
+                    base + "/logs?month=2026-12",
+                    headers={"Authorization": "Bearer testtoken"})
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(req)
+                self.assertEqual(cm.exception.code, 413)
             finally:
                 server.shutdown()
                 server.server_close()

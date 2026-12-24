@@ -28,6 +28,7 @@ if(CONFIG_MUSE_ENABLED)
         "muse_console.c"
         "muse_state.c"
         "muse_battery.c"
+        "muse_diag.c"
         "muse_rtc.c"
         # Waveshare's PCF85063A driver, unmodified. Built in here rather than as
         # its own component so the dependency set stays unchanged and the build

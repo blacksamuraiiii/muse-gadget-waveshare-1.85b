@@ -25,6 +25,7 @@
 #include "muse_board.h"
 #include "muse_ble.h"
 #include "muse_chat.h"
+#include "muse_diag.h"
 #include "muse_input.h"
 #include "muse_pet.h"
 #include "muse_settings.h"
@@ -103,6 +104,10 @@ void muse_app_run(const muse_board_t *board)
     muse_settings_set_listener(on_setting);
     muse_state_init();
     log_heap("state");
+    /* After NVS is up (config_store_init ran in app_main) and before the UI,
+     * so the previous boot's reset reason and low water marks are logged in
+     * the first seconds of this boot. */
+    muse_diag_boot();
     muse_battery_init();
     log_heap("battery");
     /* Before the UI: adopts the RTC's time when the system clock is unset, so

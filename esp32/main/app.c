@@ -63,6 +63,7 @@
 #include "muse_settings.h"
 #include "muse_state.h"   /* the ui=frames/bands heartbeat counters */
 #include "muse_chat.h"
+#include "muse_diag.h"
 #include "image_fetch.h"
 #include "noise_tunnel.h"
 #include "led_status.h"
@@ -3226,6 +3227,7 @@ void app_run(void) {
 #endif
         stack_monitor_record(&stack);
 #if CONFIG_MUSE_ENABLED
+        muse_diag_tick();
         muse_heartbeat_pause();
 #else
         vTaskDelay(pdMS_TO_TICKS(5000));

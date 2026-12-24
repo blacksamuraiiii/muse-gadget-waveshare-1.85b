@@ -151,3 +151,8 @@ CONFIG_PM_PROFILING=y
 # spare the 128 KB (2026-12-22, 1.6d review B-1: the cache used to be set
 # globally and would come out of internal RAM on no-PSRAM boards).
 CONFIG_LV_CACHE_DEF_SIZE=131072
+
+# FreeRTOS trace facility: gives uxTaskGetSystemState() to muse_diag.c's task
+# stack high-water sampling (2026-12-24, next-stage plan). Without it the
+# boot record still carries heap low water marks, but no stack high-water.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y

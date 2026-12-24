@@ -637,6 +637,47 @@ static esp_lcd_panel_io_handle_t s_panel_io; /* kept for SLPIN/SLPOUT */
 static esp_lcd_touch_handle_t s_tp;         /* read to release its INT */
 static bool s_panel_dark;                   /* panel_sleep() tracks: while dark the touch controller sleeps */
 
+static void touch_autosleep(bool allow);
+
+/* CST816S liveness (2026-12-24, 死机诊断): the 2026-12-23 serial capture
+ * (esp32/live-watch.log) showed every touch read failing with I2C timeouts
+ * from t=177 s on while LVGL kept drawing frames -- the page looks frozen
+ * although the firmware is alive, and nothing above the driver said so.
+ * Count consecutive read failures: at 40 (~0.6 s at the adapter's 15 ms
+ * poll) say so at ERROR once; at 100 (~1.5 s) try a recovery -- reset the
+ * I2C bus, pulse the controller's RST pin, put DisAutoSleep back on, read the
+ * chip id back -- and retry every 200 polls (~3 s) while it stays dead. The
+ * healthy path only increments a counter. */
+#define TP_FAIL_LOG_AT 40u
+#define TP_FAIL_RECOVER_AT 100u
+#define TP_FAIL_RETRY_EVERY 200u
+static uint32_t s_tp_fail_streak;
+static uint32_t s_tp_recover_attempts;
+
+static void touch_recover(void)
+{
+    s_tp_recover_attempts++;
+    const esp_err_t bus = i2c_master_bus_reset(s_i2c);
+    gpio_set_level(TP_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(TP_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(60));
+    uint8_t id = 0;
+    const esp_err_t rd = esp_lcd_panel_io_rx_param(s_tp_io, 0xA7, &id, 1);
+    if (rd == ESP_OK) {
+        touch_autosleep(false);
+        ESP_LOGW(TAG, "touch: recovered after reset attempt %lu (chip id 0x%02X, bus %s)",
+                 (unsigned long)s_tp_recover_attempts, (unsigned)id, esp_err_to_name(bus));
+        s_tp_fail_streak = 0;
+        s_tp_recover_attempts = 0;
+    } else {
+        ESP_LOGE(TAG, "touch: reset attempt %lu did not bring the CST816S back "
+                      "(id read %s, bus %s)",
+                 (unsigned long)s_tp_recover_attempts, esp_err_to_name(rd),
+                 esp_err_to_name(bus));
+    }
+}
+
 /* Poll hygiene: the adapter's per-scan touch read, with the panel-dark skip.
  * Signature per esp_lv_adapter_input.h custom_touch_read. */
 static esp_err_t touch_poll_once(esp_lcd_touch_handle_t tp,
@@ -650,7 +691,21 @@ static esp_err_t touch_poll_once(esp_lcd_touch_handle_t tp,
     }
     esp_err_t ret = esp_lcd_touch_read_data(tp);
     if (ret != ESP_OK) {
+        s_tp_fail_streak++;
+        if (s_tp_fail_streak == TP_FAIL_LOG_AT) {
+            ESP_LOGE(TAG, "touch: CST816S not answering: %lu consecutive I2C read failures (%s)",
+                     (unsigned long)s_tp_fail_streak, esp_err_to_name(ret));
+        } else if (s_tp_fail_streak >= TP_FAIL_RECOVER_AT
+                   && (s_tp_fail_streak - TP_FAIL_RECOVER_AT) % TP_FAIL_RETRY_EVERY == 0) {
+            touch_recover();
+        }
         return ret;
+    }
+    if (s_tp_fail_streak) {
+        ESP_LOGW(TAG, "touch: CST816S answering again after %lu failed reads",
+                 (unsigned long)s_tp_fail_streak);
+        s_tp_fail_streak = 0;
+        s_tp_recover_attempts = 0;
     }
     return esp_lcd_touch_get_data(tp, points, count, max_count);
 }

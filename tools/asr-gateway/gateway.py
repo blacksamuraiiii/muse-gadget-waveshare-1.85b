@@ -33,6 +33,8 @@
   LOG_DIR                 按月 JSONL 记录目录，默认 /app/logs；
                          设为空串关闭落盘
   LOG_RETENTION_MONTHS    保留月数（含当月），默认 12
+  LOG_MAX_MONTH_BYTES     单月文件经 /logs 下载的上限（字节），
+                         默认 64 MiB；超过返回 413，请到宿主机上取
 
 stdout 打运行日志；识别记录按 JSONL 落盘到 LOG_DIR（不进仓库、
 不存音频），权限 0600，按月轮转并按保留月数清理。
@@ -44,6 +46,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -73,6 +76,10 @@ try:
     LOG_RETENTION_MONTHS = max(1, int(_LOG_RETENTION_RAW))
 except ValueError:
     LOG_RETENTION_MONTHS = 12
+try:
+    LOG_MAX_MONTH_BYTES = max(1, int(os.environ.get("LOG_MAX_MONTH_BYTES", str(64 * 1024 * 1024))))
+except ValueError:
+    LOG_MAX_MONTH_BYTES = 64 * 1024 * 1024
 
 RECENT = collections.deque(maxlen=100)
 RECENT_LOCK = threading.Lock()
@@ -80,6 +87,15 @@ RECENT_LOCK = threading.Lock()
 
 def log(msg):
     print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+class MonthLogTooLarge(Exception):
+    """read_month 遇到超过 max_month_bytes 的月文件：/logs 返回 413。"""
+
+    def __init__(self, size, limit):
+        super().__init__(f"month log {size} bytes > {limit}")
+        self.size = size
+        self.limit = limit
 
 
 # ---------- 识别记录落盘（按月轮转） ----------
@@ -94,28 +110,44 @@ class AsrLog:
     _NAME_RE = re.compile(r"^asr-(\d{4})-(\d{2})\.jsonl$")
     _MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 
-    def __init__(self, directory, retention_months=12):
+    def __init__(self, directory, retention_months=12, max_month_bytes=64 * 1024 * 1024):
         self.directory = directory or ""
         self.retention_months = max(1, int(retention_months))
+        self.max_month_bytes = max(1, int(max_month_bytes))
         self.lock = threading.Lock()
-        self._ready = False
+        self._pruned_month = None
 
     def _ensure_dir(self):
-        if not self.directory or self._ready:
-            return
-        os.makedirs(self.directory, mode=0o700, exist_ok=True)
+        # 每次落盘都确认目录在：容器运行中目录被删时自愈，不留「ready」死状态。
+        if not self.directory:
+            return False
         try:
-            os.chmod(self.directory, 0o700)
+            os.makedirs(self.directory, mode=0o700, exist_ok=True)
+            if stat.S_IMODE(os.stat(self.directory).st_mode) != 0o700:
+                os.chmod(self.directory, 0o700)
         except OSError:
-            pass
-        self._ready = True
+            return False
+        return True
 
     def _paths(self):
+        # 只认普通月文件：目录里被放进的软链不列出也不经 /logs 读出。
         if not self.directory or not os.path.isdir(self.directory):
             return []
-        return [os.path.join(self.directory, n)
-                for n in os.listdir(self.directory)
-                if self._NAME_RE.match(n)]
+        try:
+            entries = list(os.scandir(self.directory))
+        except OSError:
+            return []
+        out = []
+        for e in entries:
+            if not self._NAME_RE.match(e.name):
+                continue
+            try:
+                if e.is_symlink() or not e.is_file(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            out.append(e.path)
+        return out
 
     def _prune(self, lt):
         cur = lt.tm_year * 12 + (lt.tm_mon - 1)
@@ -124,7 +156,8 @@ class AsrLog:
             if not m:
                 continue
             idx = int(m.group(1)) * 12 + (int(m.group(2)) - 1)
-            if idx <= cur - self.retention_months:
+            # 过期月份以外，时钟回拨留下的「未来月份」文件也清掉。
+            if idx <= cur - self.retention_months or idx > cur:
                 try:
                     os.remove(path)
                 except OSError:
@@ -139,14 +172,18 @@ class AsrLog:
         path = os.path.join(self.directory, name)
         line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
         with self.lock:
-            self._ensure_dir()
+            if not self._ensure_dir():
+                return
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 os.fchmod(fd, 0o600)
                 os.write(fd, line)
             finally:
                 os.close(fd)
-            self._prune(lt)
+            month = (lt.tm_year, lt.tm_mon)
+            if self._pruned_month != month:
+                self._prune(lt)
+                self._pruned_month = month
 
     def list_files(self):
         with self.lock:
@@ -168,19 +205,30 @@ class AsrLog:
             return out
 
     def read_month(self, month):
-        if not self._MONTH_RE.match(month or ""):
+        if not self.directory or not self._MONTH_RE.match(month or ""):
             return None
         path = os.path.join(self.directory, f"asr-{month}.jsonl")
-        if not os.path.isfile(path):
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
             return None
         try:
-            with open(path, "rb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            if st.st_size > self.max_month_bytes:
+                raise MonthLogTooLarge(st.st_size, self.max_month_bytes)
+            with os.fdopen(fd, "rb") as f:
+                fd = -1
                 return f.read()
         except OSError:
             return None
+        finally:
+            if fd >= 0:
+                os.close(fd)
 
 
-LOG = AsrLog(LOG_DIR, LOG_RETENTION_MONTHS)
+LOG = AsrLog(LOG_DIR, LOG_RETENTION_MONTHS, LOG_MAX_MONTH_BYTES)
 
 
 # ---------- ASR ----------
@@ -503,7 +551,15 @@ class Handler(BaseHTTPRequestHandler):
                     "files": LOG.list_files(),
                     "retention_months": LOG.retention_months,
                 })
-            data = LOG.read_month(month)
+            data = None
+            try:
+                data = LOG.read_month(month)
+            except MonthLogTooLarge as e:
+                return self._send_json(413, {
+                    "error": "log month too large; fetch it on the host",
+                    "size": e.size,
+                    "limit": e.limit,
+                })
             if data is None:
                 return self._send_json(404, {"error": "log month not found"})
             return self._send_bytes(200, data, "application/x-ndjson; charset=utf-8")
@@ -563,13 +619,15 @@ class Handler(BaseHTTPRequestHandler):
         }
         with RECENT_LOCK:
             RECENT.append(entry)
-        try:
-            LOG.record(entry)
-        except OSError as e:
-            log(f"log record failed: {type(e).__name__}: {e}")
         log(f"asr audio={audio_s:.1f}s asr_ms={asr_ms} "
             f"truncated={truncated} text={text!r}")
         self._send_json(200, result)
+        # 落盘放在响应之后：磁盘慢或满不拉长 /asr 时延（失败只记日志）。
+        # 捕获 Exception 而非 OSError：json/encode 等异常也不能让 /asr 500。
+        try:
+            LOG.record(entry)
+        except Exception as e:
+            log(f"log record failed: {type(e).__name__}: {e}")
 
 
 def main():
