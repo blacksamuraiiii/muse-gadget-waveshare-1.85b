@@ -74,6 +74,9 @@
 #include "link_pairing.h"
 #include "bug_report.h"
 #include "diagnostic_log.h"
+#if CONFIG_HOMEHUB_ERROR_REPORT
+#include "error_report.h"
+#endif
 #if CONFIG_HOMEHUB_VOICE
 #include "voice.h"
 #endif
@@ -1501,6 +1504,11 @@ static bool reset_setup_with_gate_held(const char *source) {
         ble_server_send_status("error_storage");
         return false;
     }
+#if CONFIG_HOMEHUB_ERROR_REPORT
+    // A factory reset forgets everything, and the device may change hands.
+    // The wipe has stopped the control task, so nothing is sending it.
+    error_report_discard();
+#endif
     finish_setup_reset_with_gate_held();
     return true;
 }
@@ -1881,6 +1889,14 @@ static cJSON *queue_ws_control(ws_control_action_t action, char *url) {
                                  "failed to clear setup credentials");
         }
         args->setup_credentials_cleared = true;
+#if CONFIG_HOMEHUB_ERROR_REPORT
+        // An unpair, as in reset_setup_with_gate_held(): a waiting crash
+        // report doesn't go to whoever pairs the device next. Here, once the
+        // pairing's erase is verified, so a failure below or a worker that
+        // can't start (a restart) keeps nothing; this is the session task
+        // that sends it, so nothing is sending it.
+        error_report_discard();
+#endif
     }
 
     if (xTaskCreate(ws_control_task, "ws_control", 8192, args, 4, NULL)
