@@ -1262,6 +1262,78 @@ void muse_tts_cancel(void)
     free(stale);
 }
 
+/* ---------- upstream muse_tts.h provider interface ---------- */
+
+/* An app's provider (muse_tts_set_provider): when set, the session speaks
+ * reply messages through these four callbacks instead of the built-in fetch
+ * below. NULL (the default) keeps the built-in sentence streaming path. */
+static const muse_tts_provider_t *s_provider;
+
+void muse_tts_set_provider(const muse_tts_provider_t *provider)
+{
+    if (provider && (!provider->start || !provider->read || !provider->state ||
+                     !provider->cancel)) {
+        ESP_LOGE(TAG, "TTS provider is missing a function: replies stay text");
+        provider = NULL;
+    }
+    s_provider = provider;
+}
+
+const muse_tts_provider_t *muse_tts_provider(void)
+{
+    return s_provider;
+}
+
+/* The built-in engine as a provider: the whole message goes to
+ * muse_tts_speak(text, last=true); state() reads the engine's fetch flags. */
+static bool s_builtin_started;
+
+static bool builtin_start(const char *text)
+{
+    if (!muse_tts_speak(text, true)) {
+        return false;
+    }
+    s_builtin_started = true;
+    return true;
+}
+
+static size_t builtin_read(uint8_t *buf, size_t len)
+{
+    return muse_tts_read(buf, len);
+}
+
+static muse_tts_state_t builtin_state(void)
+{
+    if (!s_builtin_started) {
+        return MUSE_TTS_IDLE;
+    }
+    if (s_busy) {
+        return MUSE_TTS_RUNNING;
+    }
+    if (s_fetch_done) {
+        return s_abort ? MUSE_TTS_FAILED : MUSE_TTS_DONE;
+    }
+    return MUSE_TTS_RUNNING;
+}
+
+static void builtin_cancel(void)
+{
+    s_builtin_started = false;
+    muse_tts_cancel();
+}
+
+static const muse_tts_provider_t s_builtin_provider = {
+    .start = builtin_start,
+    .read = builtin_read,
+    .state = builtin_state,
+    .cancel = builtin_cancel,
+};
+
+const muse_tts_provider_t *muse_tts_builtin_provider(void)
+{
+    return &s_builtin_provider;
+}
+
 /* ---------- reachability probe ---------- */
 
 /* What the settings page shows used to be inferred from the configuration: any

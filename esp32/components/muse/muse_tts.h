@@ -44,6 +44,58 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * Upstream muse_tts.h interface (meta/muse-gadget-sdk 22e0900, "let an app
+ * speak replies through a text-to-speech provider"): a provider is four
+ * callbacks the Muse session drives. START(text) takes one reply message;
+ * TRUE means MP3 can be read from READ() until STATE() says DONE or FAILED;
+ * CANCEL() drops the request in flight. The last headers stay unchanged:
+ * one request active at a time, start()/cancel() invalidate the one before,
+ * old bytes must never be returned by read().
+ *
+ * This fork keeps its own implementation (below): CONFIG_MUSE_TTS_URL fetch,
+ * sentence chunking and streaming enqueue (muse_tts_speak/enqueue/read/
+ * drained/last_chunk...), TLS prewarm, word-card prefetch. The interface is
+ * aligned so an app can register a provider (muse_tts_set_provider) and the
+ * session then speaks replies through it instead of the built-in fetch; the
+ * built-in engine is also exposed as a provider (muse_tts_builtin_provider).
+ */
+typedef enum {
+    MUSE_TTS_IDLE,     /* nothing started, or cancelled */
+    MUSE_TTS_RUNNING,  /* fetching: read what has arrived */
+    MUSE_TTS_DONE,     /* the whole MP3 has arrived: read the rest */
+    MUSE_TTS_FAILED,   /* the request failed: what was read is all there is */
+} muse_tts_state_t;
+
+typedef struct {
+    /* Starts speaking `text` (UTF-8, NUL-terminated; copy it, it doesn't
+     * outlive the call). False to show this message in silence instead. */
+    bool (*start)(const char *text);
+    /* Copies up to `len` bytes of MP3 that have arrived; 0 if none yet. */
+    size_t (*read)(uint8_t *buf, size_t len);
+    /* The current request's state. The session reads it before draining with
+     * read(), so once it says DONE or FAILED, a read of 0 means the end. */
+    muse_tts_state_t (*state)(void);
+    /* Drops the request in flight, if any. Called when a turn ends or is
+     * interrupted; harmless when idle. */
+    void (*cancel)(void);
+} muse_tts_provider_t;
+
+/* Sets the provider (all four functions required), or NULL to go back to the
+ * built-in reply speech. Call once at startup, before the Muse session starts;
+ * `provider` must stay valid for the life of the program. */
+void muse_tts_set_provider(const muse_tts_provider_t *provider);
+
+/* ---- fork extension: querying the provider ---- */
+
+/* The provider registered with muse_tts_set_provider(), or NULL (built-in
+ * behave: CONFIG_MUSE_TTS_URL streaming fetch). */
+const muse_tts_provider_t *muse_tts_provider(void);
+
+/* The built-in reply speech engine as a provider: start(text) is
+ * muse_tts_speak(text, last=true); read/state/cancel map onto the engine. */
+const muse_tts_provider_t *muse_tts_builtin_provider(void);
+
 // Expand the template with one short text, for callers that fetch one
 // pre-generated word audio file instead of a reply sentence (the
 // word-cards prefetch). The bridge answers /tts with the cached MP3

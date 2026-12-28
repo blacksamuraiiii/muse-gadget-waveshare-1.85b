@@ -1210,6 +1210,9 @@ static void turn_finish(void)
 {
     turn_reset_streams();
     muse_tts_cancel();          /* a fetch for a message nobody will hear */
+    if (const muse_tts_provider_t *tts = muse_tts_provider()) {
+        tts->cancel();          /* an app provider's request goes with the turn */
+    }
     s_turn.phase = P_IDLE;
     s_turn.dict_id = s_turn.chat_id = 0;
     s_turn.tts_msg = -1;
@@ -2289,6 +2292,46 @@ static void start_tts_streaming(void)
 
 static void start_tts(void)
 {
+    /* An app registered a provider (upstream muse_tts.h interface): speak the
+     * whole message through it, one message at a time. Typed turns stay
+     * silent, as they do without a provider. No provider: the built-in
+     * sentence streaming (CONFIG_MUSE_TTS_URL) or silent pacing below. */
+    if (const muse_tts_provider_t *tts = muse_tts_provider()) {
+        if (s_turn.tts_msg >= 0) {
+            return;
+        }
+        for (int i = 0; i < s_turn.nmsgs; i++) {
+            msg_t &m = s_turn.msgs[i];
+            if (m.tts != TTS_QUEUED) {
+                continue;
+            }
+            m.pcm_start = s_turn.pcm_out;
+            m.tts = TTS_ACTIVE;
+            s_turn.tts_msg = i;
+            const char *src = s_turn.texts ? s_turn.texts + i * TEXT_MAX : nullptr;
+            size_t len = src ? strnlen(src, TEXT_MAX - 1) : 0;
+            if (!s_turn.text && len && tts->start(src)) {
+                m.pcm_frames = 0;
+                s_turn.silent = false;
+                s_turn.mp3_len = 0;
+                s_turn.mp3_ended = false;
+                s_turn.kbps = 0;
+                s_turn.down_rate = 0;
+                mp3dec_init(&s_turn.dec);
+                m.spoken = len;
+                ESP_LOGI(TAG, "speaking message %s (%u chars) via TTS provider",
+                         m.id, (unsigned)m.len);
+            } else {
+                s_turn.silent = true;
+                m.pcm_frames = silent_frames(m, i);
+                ESP_LOGI(TAG, "showing message %s (%u chars)", m.id,
+                         (unsigned)m.len);
+            }
+            show_reply_start(m);
+            return;
+        }
+        return;
+    }
 #if CONFIG_MUSE_STREAMING_TTS
     if (!s_turn.text && CONFIG_MUSE_TTS_URL[0] && s_turn.texts) {
         /* Runs while a message is still speaking too: that is where the next
@@ -2371,6 +2414,36 @@ static void tts_data(const uint8_t *data, size_t len)
 static void pump_tts(void)
 {
     if (s_turn.tts_msg < 0 || s_turn.silent) {
+        return;
+    }
+    /* Provider replies: read what has arrived, in the order muse_tts.h asks
+     * for (state first, then drain: once it says DONE or FAILED a read of 0
+     * means the end). Failed before any audio: show the message in silence. */
+    if (const muse_tts_provider_t *tts = muse_tts_provider()) {
+        muse_tts_state_t st = tts->state();
+        uint8_t pbuf[512];
+        bool full = false;
+        for (;;) {
+            if (s_turn.mp3_len + sizeof(pbuf) > MP3_BUF) {
+                full = true;
+                break;
+            }
+            size_t n = tts->read(pbuf, sizeof(pbuf));
+            if (!n) {
+                break;
+            }
+            tts_data(pbuf, n);
+        }
+        msg_t &pm = s_turn.msgs[s_turn.tts_msg];
+        if (st == MUSE_TTS_FAILED && !s_turn.mp3_len
+            && s_turn.pcm_out == pm.pcm_start) {
+            s_turn.silent = true;
+            pm.pcm_frames = silent_frames(pm, s_turn.tts_msg);
+            return;
+        }
+        if (st != MUSE_TTS_RUNNING && !full) {
+            s_turn.mp3_ended = true;   /* decode() drains the rest, then finishes */
+        }
         return;
     }
     uint8_t buf[512];
