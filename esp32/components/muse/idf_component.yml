@@ -22,7 +22,7 @@ dependencies:
     rules:
       - if: "$CONFIG{MUSE_VIDEO_MDNS} == \"y\""
   lvgl/lvgl:
-    version: "9.5.0"
+    version: "9.6.0"
     public: true
     rules:
       - if: "$CONFIG{MUSE_BOARD_ID} != \"none\""

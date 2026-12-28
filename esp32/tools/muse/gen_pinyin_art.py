@@ -32,7 +32,10 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FONT = pathlib.Path(
     os.environ.get("PINYIN_FONT", "")
-    or str(ROOT / "managed_components/lvgl__lvgl/scripts/built_in_font/SourceHanSansSC-Normal.otf")
+    or next((str(p) for p in (
+        ROOT / "managed_components/lvgl__lvgl/scripts/built_in_font/SourceHanSansSC-Normal.otf",
+        ROOT / "managed_components/lvgl__lvgl/scripts/generators/built_in_font/SourceHanSansSC-Normal.otf",
+    ) if p.exists()), "")
 )
 OUT = ROOT / "components/muse/muse_tracing_pinyin_art.c"
 

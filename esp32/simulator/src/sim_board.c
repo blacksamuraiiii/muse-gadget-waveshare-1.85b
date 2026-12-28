@@ -19,8 +19,7 @@
 
 #include <stdlib.h>
 
-#include "src/drivers/sdl/lv_sdl_mouse.h"
-#include "src/drivers/sdl/lv_sdl_window.h"
+#include "lvgl.h"   /* with LV_USE_SDL, LVGL 9.6 declares its SDL driver here */
 
 /* Square panel size. The Watcher is 412; set MUSE_SIM_SIZE=360 to render a
  * round touch board with the same layout code (e.g. the 1.85B) pixel-for-pixel

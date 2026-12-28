@@ -314,11 +314,34 @@ idf_component_register(
 )
 
 if(CONFIG_MUSE_ENABLED)
+    # The UI's LVGL must be the lvgl/lvgl component, the one the fixes below
+    # reach: LVGL in a component of another name stops the build
+    # (cmake/lvgl_component.cmake).
+    include("${COMPONENT_DIR}/../../cmake/lvgl_component.cmake")
+    if(NOT CMAKE_SCRIPT_MODE_FILE AND COMMAND idf_build_get_property)
+        muse_lvgl_check_component()
+    endif()
     # LVGL spins forever on a failed assert unless LV_ASSERT_HANDLER is set,
     # which its Kconfig can't do. Abort, so the panic handler prints a backtrace
     # and reboots. PUBLIC reaches LVGL and every file that includes lvgl.h.
+    # (LVGL 9.6 takes the header for it as LV_ASSERT_CUSTOM_INCLUDE.)
     idf_component_get_property(lvgl_lib lvgl__lvgl COMPONENT_LIB)
     target_compile_definitions(${lvgl_lib} PUBLIC
-        "LV_ASSERT_HANDLER_INCLUDE=<stdlib.h>"
+        "LV_ASSERT_USE_CUSTOM_INCLUDE=1"
+        "LV_ASSERT_CUSTOM_INCLUDE=<stdlib.h>"
         "LV_ASSERT_HANDLER=abort()\;")
+    # LVGL 9.6 reads outside a transformed image (cmake/lvgl_transform_fix.cmake)
+    # and sizes a draw buffer in 32 bits (cmake/lvgl_draw_buf_fix.cmake).
+    include("${COMPONENT_DIR}/../../cmake/lvgl_transform_fix.cmake")
+    include("${COMPONENT_DIR}/../../cmake/lvgl_draw_buf_fix.cmake")
+    # esp_lvgl_adapter 0.6.4's ESP32-P4 PPA bridge includes LVGL's public headers
+    # from src/, which LVGL 9.6 deprecates with a #warning: keep that a warning
+    # in the adapter, not an error.
+    if(COMMAND idf_build_get_property)
+        idf_build_get_property(_muse_components BUILD_COMPONENTS)
+        if(espressif__esp_lvgl_adapter IN_LIST _muse_components)
+            idf_component_get_property(_muse_adapter_lib espressif__esp_lvgl_adapter COMPONENT_LIB)
+            target_compile_options(${_muse_adapter_lib} PRIVATE -Wno-error=cpp)
+        endif()
+    endif()
 endif()
