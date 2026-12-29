@@ -7,6 +7,7 @@
  * muse_interact_ui.c (今日运势, 喂饭, 学习, 小游戏).
  */
 #include "muse_main_grid_art.h"
+#include "muse_theme.h"
 
 const lv_image_dsc_t *const MUSE_MAIN_GRID_ART[MUSE_MAIN_GRID_COUNT] = {
     &muse_main_grid_art_crystal_ball,
@@ -18,8 +19,8 @@ const lv_image_dsc_t *const MUSE_MAIN_GRID_ART[MUSE_MAIN_GRID_COUNT] = {
 /* Recolour per card (theme hex), in the same order (user decision
  * 2026-11-20, coloured-grid mockup v1). */
 const uint32_t MUSE_MAIN_GRID_ART_COLOR[MUSE_MAIN_GRID_COUNT] = {
-    0xa77dff, /* crystal_ball (purple, = MUSE_THEME_ACCENT) */
-    0xff8fb3, /* cupcake (pink) */
-    0x8ec9ff, /* spell_book (light blue) */
-    0x6ff0bf, /* gamepad (green, = MUSE_THEME_OK) */
+    MUSE_THEME_ACCENT, /* crystal_ball */
+    MUSE_THEME_ICON_PINK, /* cupcake */
+    MUSE_THEME_ICON_BLUE, /* spell_book */
+    MUSE_THEME_OK, /* gamepad */
 };

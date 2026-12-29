@@ -28,6 +28,16 @@ lv_obj_t *muse_back_button(lv_obj_t *parent, lv_event_cb_t back_cb);
  * top of this. */
 lv_obj_t *muse_card(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, int radius);
 
+/* Shared card motion (UI unify 2026-12-29, user-approved): every muse_card
+ * presses to 0.96 scale in 60 ms and releases with an overshoot back to
+ * 1.0 over 120 ms -- wired inside muse_card itself, so all pages share
+ * one feel. muse_card_entrance is the matching page-entry motion: fade
+ * in while rising 14 px over 180 ms, started after delay_ms; grid pages
+ * call it per card with 0/60/120/180 ms for the stagger. Call it after
+ * positioning the card. Neither touches a layer buffer beyond the one
+ * pressed card's transform. */
+void muse_card_entrance(lv_obj_t *card, uint32_t delay_ms);
+
 /* The shared subpage title: muse_font_cjk() in MUSE_THEME_ACCENT at
  * TOP_MID(0, y). The four game pages and settings all land on this; the
  * menu's list header keeps its own look on purpose (it is a system list,

@@ -6,6 +6,8 @@
 
 #include "muse_widgets.h"
 
+#include <stdlib.h>
+
 #include "muse_font.h"
 #include "muse_theme.h"
 
@@ -22,6 +24,89 @@ lv_obj_t *muse_back_button(lv_obj_t *parent, lv_event_cb_t back_cb)
     lv_label_set_text(arrow, LV_SYMBOL_LEFT);
     lv_obj_center(arrow);
     return b;
+}
+
+
+/* --- shared card motion (UI unify 2026-12-29) ----------------------- */
+#define MUSE_CARD_PRESS_SCALE 246 /* 0.96 x 256 */
+#define MUSE_CARD_PRESS_MS 60
+#define MUSE_CARD_RELEASE_MS 120
+#define MUSE_CARD_ENTRANCE_MS 180
+#define MUSE_CARD_ENTRANCE_RISE_PX 14
+
+static void card_scale_cb(void *var, int32_t v)
+{
+    lv_obj_t *b = (lv_obj_t *)var;
+    lv_obj_set_style_transform_scale_x(b, v, 0);
+    lv_obj_set_style_transform_scale_y(b, v, 0);
+}
+
+static void card_press_event_cb(lv_event_t *e)
+{
+    lv_obj_t *b = lv_event_get_target(e);
+    lv_anim_delete(b, card_scale_cb);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, b);
+    lv_anim_set_exec_cb(&a, card_scale_cb);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        lv_anim_set_values(&a, 256, MUSE_CARD_PRESS_SCALE);
+        lv_anim_set_duration(&a, MUSE_CARD_PRESS_MS);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    } else { /* RELEASED / PRESS_LOST: overshoot back to rest */
+        lv_anim_set_values(&a, MUSE_CARD_PRESS_SCALE, 256);
+        lv_anim_set_duration(&a, MUSE_CARD_RELEASE_MS);
+        lv_anim_set_path_cb(&a, lv_anim_path_overshoot);
+    }
+    lv_anim_start(&a);
+}
+
+typedef struct {
+    lv_coord_t y0;
+} card_entrance_ctx_t;
+
+static void card_entrance_cb(void *var, int32_t v)
+{
+    /* v runs 0..255: opacity directly, y derived from the rise. */
+    lv_obj_t *b = (lv_obj_t *)var;
+    card_entrance_ctx_t *ctx = (card_entrance_ctx_t *)lv_obj_get_user_data(b);
+    lv_obj_set_style_opa(b, (lv_opa_t)v, 0);
+    if (ctx) {
+        int dy = MUSE_CARD_ENTRANCE_RISE_PX -
+                 (MUSE_CARD_ENTRANCE_RISE_PX * v) / 255;
+        lv_obj_set_y(b, (lv_coord_t)(ctx->y0 + dy));
+    }
+}
+
+static void card_entrance_done(lv_anim_t *a)
+{
+    lv_obj_t *b = (lv_obj_t *)a->var;
+    lv_obj_set_style_opa(b, LV_OPA_COVER, 0);
+    /* user_data is ours only for the entrance; hand it back clean. */
+    free(lv_obj_get_user_data(b));
+    lv_obj_set_user_data(b, NULL);
+}
+
+void muse_card_entrance(lv_obj_t *card, uint32_t delay_ms)
+{
+    card_entrance_ctx_t *ctx = malloc(sizeof(*ctx));
+    if (!ctx) {
+        return;
+    }
+    ctx->y0 = lv_obj_get_y(card);
+    lv_obj_set_user_data(card, ctx);
+    lv_obj_set_style_opa(card, LV_OPA_TRANSP, 0);
+    lv_obj_set_y(card, (lv_coord_t)(ctx->y0 + MUSE_CARD_ENTRANCE_RISE_PX));
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, card);
+    lv_anim_set_values(&a, 0, 255);
+    lv_anim_set_duration(&a, MUSE_CARD_ENTRANCE_MS);
+    lv_anim_set_delay(&a, delay_ms);
+    lv_anim_set_exec_cb(&a, card_entrance_cb);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, card_entrance_done);
+    lv_anim_start(&a);
 }
 
 lv_obj_t *muse_card(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, int radius)
@@ -41,6 +126,9 @@ lv_obj_t *muse_card(lv_obj_t *parent, lv_coord_t w, lv_coord_t h, int radius)
     lv_obj_set_style_shadow_width(b, 0, 0);
     lv_obj_set_style_pad_all(b, 0, 0);
     lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(b, card_press_event_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(b, card_press_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(b, card_press_event_cb, LV_EVENT_PRESS_LOST, NULL);
     return b;
 }
 

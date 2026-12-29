@@ -348,18 +348,28 @@ static void draw_mouth(int cx, int my, muse_mode_t mode, float level,
 {
     switch (mode) {
     case MUSE_MODE_SPEAKING: {
+        /* Mouth v3 (user-approved mockup 2026-12-29, after the reference
+         * cartoon: no teeth, tongue only): closed is the idle smile line,
+         * opening grows to at most w=5,h=3 with a flattened tongue. The
+         * level arriving here is already smoothed by the caller, so the
+         * quantised steps below no longer jump between frames. */
+        if (level < 0.08f) {
+            for (int x = -4; x <= 4; x++)
+                px(cx + x, my - 1 - (x * x) / 12, C_OUT);
+            break;
+        }
         if (mouth_o) {
             /* Rounded "o": a syllable shape, not a wide-open mouth. */
             ellipse_o(cx, my - 1, 2, 2, C_MOUTH, C_OUT);
             break;
         }
-        /* Opens with the audio level; tongue once it is wide open. Kept to
-         * h <= 3 so the chin outline at row 44 stays clear of the mouth. */
-        int h = 1 + (int)(level * 2);
-        int w = 3 + (int)(level);
+        int h = 1 + (int)(level * 2.0f + 0.5f);
+        int w = 3 + (int)(level * 2.0f + 0.5f);
+        if (h > 3) h = 3;
+        if (w > 5) w = 5;
         ellipse_o(cx, my - 1, w, h, C_MOUTH, C_OUT);
-        if (h > 2)
-            fill_ellipse(cx, my + 1, w - 1, 1, C_TONGUE);
+        if (h >= 3)
+            fill_ellipse(cx, my + 1, w - 2, 1, C_TONGUE);
         break;
     }
     case MUSE_MODE_LISTENING:
@@ -420,11 +430,27 @@ void muse_pixel_render(const muse_pose_t *p)
      * reply is caption-paced). Mid-range + no voice yet -> rounded "o". */
     float mouth_level = level;
     bool mouth_o = false;
+    /* Mouth v3 smoothing + mouth_o hysteresis (2026-12-29): the raw
+     * choreography level quantised straight into 3 heights and jumped;
+     * ease toward it instead. mouth_o likewise flickered at its band
+     * edges, so entering needs the narrow band and leaving the wide one. */
+    static float s_mouth_smooth;
+    static bool s_mouth_o;
     if (mode == MUSE_MODE_SPEAKING) {
-        mouth_level = s_speech.mouth;
-        if (mouth_level > 0.16f && mouth_level < 0.55f &&
-            (!s_speech.heard_voice || level < s_speech.energy * 0.8f))
-            mouth_o = true;
+        float target = s_speech.mouth;
+        s_mouth_smooth += (target - s_mouth_smooth) * 0.45f;
+        mouth_level = s_mouth_smooth;
+        bool quiet = !s_speech.heard_voice || level < s_speech.energy * 0.8f;
+        if (s_mouth_o) {
+            if (!quiet || mouth_level < 0.10f || mouth_level > 0.62f)
+                s_mouth_o = false;
+        } else if (quiet && mouth_level > 0.16f && mouth_level < 0.55f) {
+            s_mouth_o = true;
+        }
+        mouth_o = s_mouth_o;
+    } else {
+        s_mouth_smooth = 0.0f;
+        s_mouth_o = false;
     }
 
     /* Boot: fade the whole figure in over ~1s. */
