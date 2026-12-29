@@ -301,7 +301,7 @@ set(muse_priv_requires
 # requirements are resolved before Kconfig values are visible, so wrapping
 # them in if(CONFIG_MUSE_VIDEO)/BOARD_* leaves a fresh video or Watcher build
 # without the include paths (1.6c review B-2). The 1.85B links none of them.
-list(APPEND muse_priv_requires fatfs wear_levelling camera)
+list(APPEND muse_priv_requires fatfs wear_levelling camera espcoredump)
 
 idf_component_register(
     SRCS ${srcs}

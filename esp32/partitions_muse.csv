@@ -25,3 +25,6 @@ ota_0,     app,  ota_0,   0x20000,  4M,
 ota_1,     app,  ota_1,   0x420000, 4M,
 prod_data, data, 0x40,    0x820000, 0x1000,
 prod_bak,  data, 0x41,    0x821000, 0x1000,
+# Core dump to flash (2026-12-29): appended at the unused end of the 16 MB flash,
+# no existing offset moved. 512 KB = 0x80000; see esp32/notes/20261229-1.6l-coredump说明.md.
+coredump,  data, coredump,0x822000, 0x80000,

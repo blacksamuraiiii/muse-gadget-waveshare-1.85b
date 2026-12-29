@@ -152,3 +152,12 @@ CONFIG_MBEDTLS_HARDWARE_AES=n
 # each new lease back a second before binding it. The router has already
 # checked the address it offers.
 CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y
+
+
+# Core dump to flash (2026-12-29, 1.6l): a panic that never reaches the link
+# (Wi-Fi still coming up, TLS stack, ...) still leaves an ELF dump in the
+# "coredump" partition. The partition sits at the end of each partitions_muse*.csv
+# (16 MB boards 512 KB, 8 MB boards the free 120 KB tail); muse_diag_boot() prints
+# one WARN line when the previous run left a dump.
+# See esp32/notes/20261229-1.6l-coredump说明.md for read-out steps.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y

@@ -10,6 +10,9 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
+#include "esp_core_dump.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -145,6 +148,20 @@ void muse_diag_boot(void)
         ESP_LOGW(TAG, "boot=%lu reset=%s resets=[%s] prev run: none",
                  (unsigned long)boots, reset_name(esp_reset_reason()), seen);
     }
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
+    /* A panic in the previous run leaves an ELF core dump in the "coredump"
+     * partition. image_get returns the stored dump's flash address and size
+     * (ESP_ERR_NOT_FOUND when the partition is blank); the dump stays until
+     * the next crash overwrites it. Read-out and decode steps:
+     * esp32/notes/20261229-1.6l-coredump说明.md. */
+    {
+        size_t cd_addr = 0, cd_size = 0;
+        if (esp_core_dump_image_get(&cd_addr, &cd_size) == ESP_OK) {
+            ESP_LOGW(TAG, "coredump in flash: %u bytes @0x%x (idf.py coredump-info reads it)",
+                     (unsigned)cd_size, (unsigned)cd_addr);
+        }
+    }
+#endif
 }
 
 #if CONFIG_FREERTOS_USE_TRACE_FACILITY
