@@ -15,8 +15,8 @@ const lv_image_dsc_t *const MUSE_CLOCK_ART[MUSE_CLOCK_ART_COUNT] = {
 
 /* One hue each, so the grid reads like the interaction page's. */
 const uint32_t MUSE_CLOCK_ART_COLOR[MUSE_CLOCK_ART_COUNT] = {
-    0xa77dff, /* clock, = MUSE_THEME_ACCENT */
-    0xffb45c, /* alarm, = MUSE_THEME_WARN */
-    0x64d4ff, /* countdown, = MUSE_THEME_MIC_ACTIVE */
-    0x6ff0bf, /* stopwatch, = MUSE_THEME_OK */
+    MUSE_THEME_ACCENT, /* clock */
+    MUSE_THEME_WARN, /* alarm */
+    MUSE_THEME_MIC_ACTIVE, /* countdown */
+    MUSE_THEME_OK, /* stopwatch */
 };

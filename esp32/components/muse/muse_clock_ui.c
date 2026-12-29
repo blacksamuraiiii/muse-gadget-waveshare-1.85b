@@ -96,7 +96,7 @@ static int clock_row_x(void)
  * (user report 2026-12-05, photo). */
 #define CLOCK_GRID_W 140
 #define CLOCK_GRID_H 95
-#define CLOCK_GRID_ICON 52
+#define CLOCK_GRID_ICON 56 /* UI unify 2026-12-29: was 52, now matches the interact/learn grids */
 #define CLOCK_GRID_RADIUS 18
 static int clock_grid_x(int i)
 {
@@ -134,12 +134,12 @@ static lv_obj_t *clock_grid_card(lv_obj_t *page, int i, const char *text,
     lv_obj_set_pos(card, clock_grid_x(i), clock_grid_y(i));
     lv_obj_t *icon = lv_image_create(card);
     lv_image_set_src(icon, MUSE_CLOCK_ART[i]);
-    /* The masters are 96 px A8 masks; draw them at 52 px. The object size
+    /* The masters are 96 px A8 masks; draw them at 56 px. The object size
      * must be set too: a scaled image keeps its source bounds otherwise,
      * so the icon drifts off-centre (user report 2026-12-05). */
     lv_image_set_scale(icon, (uint32_t)(256 * CLOCK_GRID_ICON / 96));
     lv_obj_set_size(icon, CLOCK_GRID_ICON, CLOCK_GRID_ICON);
-    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 6);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_set_style_image_recolor(icon,
                                    lv_color_hex(MUSE_CLOCK_ART_COLOR[i]), 0);
     lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
@@ -151,6 +151,7 @@ static lv_obj_t *clock_grid_card(lv_obj_t *page, int i, const char *text,
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 64);
     lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(card, cb, LV_EVENT_CLICKED, NULL);
+    muse_card_entrance(card, (uint32_t)i * 60);
     return card;
 }
 

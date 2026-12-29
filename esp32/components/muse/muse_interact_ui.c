@@ -692,6 +692,7 @@ static void grid_card(lv_obj_t *parent, int x, int y, int slot,
     lv_obj_t *l = label(b, muse_font_btn(), MUSE_THEME_TEXT, title);
     lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 70);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    muse_card_entrance(b, (uint32_t)slot * 60);
 }
 
 /* --- global pet caption (subtitle) --- */
@@ -1716,6 +1717,7 @@ static void learn_card(lv_obj_t *parent, int x, int y, int slot,
     lv_obj_t *l = label(card, muse_font_btn(), MUSE_THEME_TEXT, name);
     lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 70);
     lv_obj_add_event_cb(card, cb, LV_EVENT_CLICKED, NULL);
+    muse_card_entrance(card, (uint32_t)slot * 60);
 }
 
 static void build_learn(void)
