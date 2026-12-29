@@ -7,6 +7,7 @@
 
 | 文件 | 内容 |
 |---|---|
+| `20261229-1.6k-UI统一说明.md` | 1.6k 测试版：合入 muse 分支 ui-unify-20261229（嘴型 v3、muse_card 按下回弹 + 四卡入场错峰、时钟图标 56、精灵转 RGB565A8、图标色表收口）；host 通过、模拟器 build-uiu 通过（ctest 2/3 doodle 既有）、185b 0x371000 余 14%；真机五处全部正常 |
 | `20261228-1.6j-TTS与上游muse_tts.h接口对齐说明.md` | 1.6j 测试版：对齐上游 muse_tts.h provider 接口（state 枚举 / provider 表 / set_provider），fork 扩展 `muse_tts_provider()`+`muse_tts_builtin_provider()` 把内置引擎包成 provider；会话 start_tts/pump_tts/turn_finish 在 provider 非 NULL 时走 provider 路径，默认 NULL 保留分句流式；host 9/9+15/15 OK；185b 0x371000 余 14%；真机 TTS 回归待用户验 |
 | `20261228-1.6i-崩溃报告链摘取说明.md` | 1.6i 测试版：崩溃报告链（上游 a4f4ea97/a443d432/e8d2c98b）移植 `error_report.c/.h`、`protocols/ERROR_REPORT.md`、Kconfig、`--wrap=esp_panic_handler`、注册后发送 `link.error_report`、复位/解配对丢弃；fork 无 muse_restart，钩子自带 wrap；host 3/3 OK（WSL 需 `HOST_SANITIZERS=""`）；185b 0x371000 余 14%；真机上报未触发验证 |
 | `20261228-1.6h-LVGL9.6摘取说明.md` | 1.6h 测试版：LVGL 9.5.0→9.6.0 整批摘取（上游 ab30e370/ff31bc8a/be0773ab/32258a9a/d0ed95a0；cmake 三补丁、颜色格式与断言日志裁剪、断言宏迁移、simulator 9.6 归档）；补 `_DEFAULT_SOURCE` 与 `host_sanitizers.py`；185b bin 0x371000 余 14%（-64 KB）；host 4 个测试全过、simulator ctest 2/3（doodle 既有）、真机未验 |
